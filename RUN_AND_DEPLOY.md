@@ -1,74 +1,99 @@
-﻿# Sita Physiotherapy Clinic: local run and deployment
+﻿# Sita Physiotherapy Clinic: local run and secure staff deployment
 
 ## Project layout
 
 - index.html: public bilingual website
 - css/style.css: shared responsive styles
-- js/script.js: public website behavior; clears the old local passcode key
+- js/script.js: public website behavior
 - images/logo.png: clinic logo
-- clinic/index.html: clinic staff workspace
-- clinic/clinic.js: patient and clinic workspace behavior
-- assets/: space for additional static files
+- clinic/index.html and clinic/clinic.js: clinic staff workspace
+- functions/: Cloudflare Pages server functions for authentication and staff administration
+- migrations/0001_staff.sql: D1 staff allow-list schema
+- wrangler.jsonc: Pages Functions and D1 configuration
 
-The clinic page is separate at /clinic/. It uses Cloudflare Access email one-time PIN for deployed authorization. A local file or local server does not provide that Cloudflare protection.
+The clinic page is protected twice: Cloudflare Access verifies an email one-time PIN, then a Pages Function verifies the signed Access token and confirms that the email is active in the staff database. An email code by itself does not grant clinic access.
 
-## Run locally on Windows
+## Run the public site locally
 
-1. Open PowerShell and enter the project folder:
+1. Open PowerShell in the project folder:
 
     cd D:\SitaPhysiotherapyClinic
 
-2. Start a local server:
+2. Start a simple static preview:
 
     py -m http.server 8000
 
-3. Visit http://localhost:8000 for the public site. Visit http://localhost:8000/clinic/ for the clinic workspace. Stop the server with Ctrl+C.
+3. Open http://localhost:8000. Stop the server with Ctrl+C.
 
-Cloudflare Access does not run on localhost. Do not enter real patient records while testing locally.
+The public homepage can be previewed this way. The clinic route intentionally requires Cloudflare Access and a configured D1 database, so do not enter real patient data into a static local preview.
 
-## Publish the site to Cloudflare Pages
+## Configure Cloudflare
 
-This project has no build step. Upload the whole site tree so the clinic page, its script, shared CSS, and logo are included.
+This version uses Pages Functions and D1, so deploy it with Wrangler. Dashboard drag-and-drop upload does not build the Functions.
 
-1. Prepare an upload folder:
+1. Install Node.js and npm if needed, then sign in:
 
-    cd D:\SitaPhysiotherapyClinic
-    New-Item -ItemType Directory -Force .\cloudflare-upload
-    Copy-Item .\index.html .\cloudflare-upload\index.html -Force
-    Copy-Item .\css .\cloudflare-upload\css -Recurse -Force
-    Copy-Item .\js .\cloudflare-upload\js -Recurse -Force
-    Copy-Item .\images .\cloudflare-upload\images -Recurse -Force
-    Copy-Item .\assets .\cloudflare-upload\assets -Recurse -Force
-    Copy-Item .\clinic .\cloudflare-upload\clinic -Recurse -Force
+    npx wrangler login
 
-2. In the Cloudflare dashboard, open Workers & Pages, choose Create application, continue to Pages, and select Drag and drop your files.
-3. Name the project sita-physiotherapy-clinic if available. Upload the contents of cloudflare-upload with index.html directly at the root, then deploy.
+2. Create the Pages project:
 
-Cloudflare Direct Upload accepts a folder or ZIP. A Direct Upload project cannot later be converted to Git integration. See the [Cloudflare Direct Upload guide](https://developers.cloudflare.com/pages/get-started/direct-upload/).
+    npx wrangler pages project create sita-physiotherapy-clinic
 
-## Enable email code authorization for clinic staff
+3. Create the staff database:
 
-The application no longer requests or stores a clinic passcode. Cloudflare Access sends and verifies email one-time PINs. Set up this policy in your Cloudflare account before sharing the public site.
+    npx wrangler d1 create sita-clinic-auth
 
-1. In Cloudflare Zero Trust, open Integrations > Identity providers > Add new identity provider and add One-time PIN if it is not already configured.
-2. Open Access > Applications and create a Self-hosted application for the Pages hostname. Add both paths /clinic and /clinic/* so the clinic page and its script require authentication while the public homepage remains open.
-3. Create an Allow policy that includes only the exact email addresses for clinic staff and doctors. Do not select Everyone or all valid email login methods.
-4. If you use a custom domain, add that hostname and the same clinic paths to the Access application too.
-5. Test in a private browser window:
-   - The public homepage opens without an Access prompt.
-   - /clinic/ requests an email address and one-time code.
-   - An approved email receives a code and can open the workspace.
-   - An email outside the allow-list cannot open it.
+   Copy the returned database_id into wrangler.jsonc, replacing REPLACE_WITH_D1_DATABASE_ID.
 
-Cloudflare PINs are single-use and expire after 10 minutes. Requesting a new PIN invalidates the previous one. There is no app password to reset; staff can request a fresh code. Cloudflare manages the authenticated Access session, not this app's local storage. See Cloudflare's [One-time PIN documentation](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) and [application path documentation](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/).
+4. Create the staff table remotely:
 
-Cloudflare Pages has separate controls for production, preview deployments, and custom domains. Confirm the production hostname and clinic paths are protected; securing previews alone does not protect the live site. See [Cloudflare Pages Access setup](https://developers.cloudflare.com/pages/platform/known-issues/#enable-access-on-your-pagesdev-domain).
+    npx wrangler d1 execute sita-clinic-auth --remote --file migrations/0001_staff.sql
 
-To publish later changes, copy the updated files into their matching paths under cloudflare-upload and create a new deployment for the Pages project.
+5. Create the first administrator directly in D1. Replace the example email with the clinic owner’s email:
 
-## Data storage limitation
+    npx wrangler d1 execute sita-clinic-auth --remote --command "INSERT INTO staff_members (email, full_name, role, active) VALUES ('owner@example.com', 'Clinic Administrator', 'admin', 1);"
 
-Cloudflare Access controls who can load the clinic application, but patient records remain in the browser's local storage. Records do not sync between staff devices and are not backed up to a server. Use a protected backend/database with staff roles and audit history before relying on this as the clinic's central patient-record system.
+   This one-time bootstrap is required because there is no administrator yet who could add the first account. Keep the administrator email private and controlled by the clinic.
 
-The enquiry form prepares a WhatsApp message for the visitor to review and send. It does not submit the message automatically.
+6. In Cloudflare Zero Trust, add the One-time PIN identity provider if it is not configured:
+   Integrations > Identity providers > Add new identity provider > One-time PIN.
+
+7. Add a Self-hosted Access application for the Pages hostname. Protect both paths:
+   - /clinic*
+   - /api/*
+
+   The public homepage at / stays public. The API path must be protected too.
+
+8. Set the Access policy to allow the One-time PIN login method. The Pages Function then checks every authenticated email against D1 before serving /clinic or any /api response. Unregistered addresses receive an access-denied response even if they complete the email-code screen.
+
+9. In the Access application’s Additional settings, copy its Application Audience tag. In wrangler.jsonc, replace:
+   - https://YOUR-TEAM.cloudflareaccess.com with your Cloudflare Zero Trust team domain.
+   - REPLACE_WITH_ACCESS_APPLICATION_AUD with the Access application Audience tag.
+
+10. Deploy the site and its Functions:
+
+    npx wrangler pages deploy . --project-name sita-physiotherapy-clinic
+
+If Access cannot attach path-specific rules to the Pages hostname in your account, use a custom domain on Cloudflare and create the same path-specific Access application for that domain. Do not enable an Access rule over the entire public-site hostname, because that would also require patients to sign in to the public homepage.
+
+## Register staff and sign in
+
+After the first administrator is seeded and the deployment is configured:
+
+1. Open the deployed homepage and select Clinic staff.
+2. Cloudflare asks for the staff email and emails a one-time PIN.
+3. The Pages Function checks that the email is active in D1. Only then does it serve the clinic workspace.
+4. Open Administrator > Manage staff access. Add the staff member’s name, email, and Doctor or Clinic staff role.
+5. The staff member can now sign in with their email and a new one-time PIN.
+6. Remove access from the same Administrator screen. Deactivated accounts are denied on their next request.
+
+PINs are single-use and expire after 10 minutes. Requesting a new PIN invalidates the prior code. There is no application password to reset. The app never stores an auth password in browser storage; Cloudflare manages its Access session.
+
+Test with one registered email and one unregistered email. The registered address should open the clinic workspace. The unregistered address must receive an access-denied response after the PIN step. Also verify that the public homepage remains open without authentication.
+
+## Patient-record storage
+
+The staff registry and roles are stored in Cloudflare D1. Existing patient records still use browser local storage and do not sync between staff devices. This authentication change does not create a central patient database or server backups. Add protected server-side patient storage and audit logging before using the app as a shared clinical record system.
+
+The public enquiry form prepares a WhatsApp message for the visitor to review and send; it does not send automatically.
 

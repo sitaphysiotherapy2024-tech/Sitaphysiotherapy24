@@ -16,8 +16,8 @@
           <p>Patient care &amp; visit records</p>
         </div>
       </div>
-      <div class="top-actions"><button class="btn light staff-exit" id="staffLogout" type="button">Lock clinic
-          workspace</button><button class="btn light" id="exportBtn">Export Excel workbook</button><button
+      <div class="top-actions"><a class="btn light staff-exit" href="/cdn-cgi/access/logout?returnTo=%2F">Sign out</a><button
+          class="btn light" id="exportBtn">Export Excel workbook</button><button
           class="btn light" id="backupBtn">Backup data</button><button class="btn light" id="restoreBtn">Restore
           backup</button><input id="restoreFile" type="file" accept="application/json" class="hidden"></div>
     </header>
@@ -30,7 +30,7 @@
           class="tab" data-view="visitsView">Attendance</button><button class="tab"
           data-view="clinicView">InClinic</button><button class="tab" data-view="homeView">HomeVisit</button><button
           class="tab" data-view="invoiceView">Invoice</button><button class="tab"
-          data-view="dashboardView">Dashboard</button><button class="tab" data-view="adminView">Administrator</button>
+          data-view="dashboardView">Dashboard</button><button class="tab hidden" data-view="adminView">Administrator</button>
       </nav>
       <section id="dashboardView" class="view">
         <div class="statrow" id="stats"></div>
@@ -291,6 +291,21 @@
               <tbody id="adminPatientRows"></tbody>
             </table>
           </div>
+        </div>
+        <div class="card">
+          <h2>Manage staff access</h2>
+          <p class="fine">Register a doctor or clinic staff member by email. Only active registered emails can open this workspace after email-code verification. Removing access deactivates the account.</p>
+          <form id="staffRegisterForm">
+            <div class="fields">
+              <div class="field"><label for="staffFullName">Staff name *</label><input id="staffFullName" required maxlength="100" autocomplete="name"></div>
+              <div class="field"><label for="staffEmail">Staff email *</label><input id="staffEmail" type="email" required maxlength="254" autocomplete="email"></div>
+              <div class="field"><label for="staffRole">Role *</label><select id="staffRole" required><option value="doctor">Doctor</option><option value="staff">Clinic staff</option></select></div>
+            </div>
+            <div class="buttons"><button class="btn primary" type="submit">Register staff</button></div>
+            <p id="staffMessage" class="fine" role="status" aria-live="polite"></p>
+          </form>
+          <h3>Registered clinic users</h3>
+          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Added</th><th>Action</th></tr></thead><tbody id="staffRows"></tbody></table></div>
         </div>
       </section>
       <section id="invoiceView" class="view">

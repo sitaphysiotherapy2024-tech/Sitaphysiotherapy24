@@ -870,3 +870,100 @@ try { localStorage.removeItem("sitaClinicStaffPasscodeV1"); } catch {}
   resetForm();
   render();
 })();
+
+(() => {
+  const form = document.getElementById("staffRegisterForm");
+  if (!form) return;
+
+  const adminTab = document.querySelector('.tab[data-view="adminView"]');
+  const message = document.getElementById("staffMessage");
+  const rows = document.getElementById("staffRows");
+  const escapeHtml = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (character) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        character
+      ],
+    );
+  const showMessage = (value, error = false) => {
+    message.textContent = value;
+    message.style.color = error ? "#a13b36" : "";
+  };
+  const api = async (url, options = {}) => {
+    const response = await fetch(url, {
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      ...options,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Request failed.");
+    return result;
+  };
+  const loadStaff = async () => {
+    const result = await api("/api/staff");
+    rows.innerHTML = result.staff.length
+      ? result.staff
+          .map(
+            (person) => `<tr>
+              <td>${escapeHtml(person.full_name)}</td>
+              <td>${escapeHtml(person.email)}</td>
+              <td>${escapeHtml(person.role)}</td>
+              <td>${person.active ? "Active" : "Inactive"}</td>
+              <td>${escapeHtml(person.created_at || "—")}</td>
+              <td>${person.active && person.role !== "admin" ? `<button class="btn small danger" type="button" data-disable-staff="${escapeHtml(person.email)}">Remove access</button>` : "—"}</td>
+            </tr>`,
+          )
+          .join("")
+      : '<tr><td colspan="6" class="empty">No staff accounts registered.</td></tr>';
+  };
+
+  (async () => {
+    try {
+      const current = await api("/api/me");
+      if (current.role !== "admin") return;
+      adminTab?.classList.remove("hidden");
+      await loadStaff();
+    } catch {
+      showMessage("Administrator tools are unavailable. Confirm your staff role and Cloudflare setup.", true);
+    }
+  })();
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    showMessage("Registering staff...");
+    try {
+      await api("/api/staff", {
+        method: "POST",
+        body: JSON.stringify({
+          fullName: document.getElementById("staffFullName").value.trim(),
+          email: document.getElementById("staffEmail").value.trim(),
+          role: document.getElementById("staffRole").value,
+        }),
+      });
+      form.reset();
+      showMessage("Staff account added. They can now request an email sign-in code.");
+      await loadStaff();
+    } catch (error) {
+      showMessage(error.message || "Could not register staff.", true);
+    } finally {
+      submit.disabled = false;
+    }
+  };
+
+  rows.onclick = async (event) => {
+    const button = event.target.closest("[data-disable-staff]");
+    if (!button) return;
+    const email = button.dataset.disableStaff;
+    if (!confirm(`Remove clinic access for ${email}?`)) return;
+    button.disabled = true;
+    try {
+      await api("/api/staff?email=" + encodeURIComponent(email), { method: "DELETE" });
+      showMessage("Clinic access removed.");
+      await loadStaff();
+    } catch (error) {
+      button.disabled = false;
+      showMessage(error.message || "Could not remove staff access.", true);
+    }
+  };
+})();
