@@ -1,0 +1,27 @@
+﻿# Dependencies and build output
+node_modules/
+dist/
+build/
+
+# Cloudflare local tooling and upload staging
+.wrangler/
+cloudflare-upload/
+.dev.vars
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+JenkinsAndGitHub_Credential.txt
