@@ -1,24 +1,19 @@
+
 {
-	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "sita-physiotherapy-clinic",
-	"compatibility_date": "2026-12-14",
-	"pages_build_output_dir": ".",
-	"d1_databases": [
-		{
-			"binding": "DB",
-			"database_name": "sita-clinic-auth",
-			"database_id": "a1e5a9b9-9007-449e-a6b6-6d85268f9da8",
-			"migrations_dir": "migrations"
-		},
-		{
-			"binding": "sita_clinic_auth",
-			"database_name": "sita-clinic-auth",
-			"database_id": "a1e5a9b9-9007-449e-a6b6-6d85268f9da8",
-			"remote": true
-		}
-	],
-	"vars": {
-		"ACCESS_TEAM_DOMAIN": "https://YOUR-TEAM.cloudflareaccess.com",
-		"ACCESS_AUD": "REPLACE_WITH_ACCESS_APPLICATION_AUD"
-	}
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sita-physiotherapy-clinic",
+  "compatibility_date": "2026-12-14",
+  "pages_build_output_dir": ".",
+  "d1_databases": [
+    {
+      "binding": "sita_clinic_auth",
+      "database_name": "sita-clinic-auth",
+      "database_id": "a1e5a9b9-9007-449e-a6b6-6d85268f9da8",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "https://YOUR-TEAM.cloudflareaccess.com",
+    "ACCESS_AUD": "YOUR_ACCESS_APPLICATION_AUD"
+  }
 }
