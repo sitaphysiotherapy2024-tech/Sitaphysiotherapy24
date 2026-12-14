@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#126b67">
+  <title>Sita Physiotherapy Clinic - Clinic staff</title>
+  <link rel="icon" type="image/png" href="../images/logo.png?v=3">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<header class="top">
+      <div class="brand"><img class="mark" src="../images/logo.png" alt="Sita Physiotherapy Clinic">
+        <div>
+          <h1>Sita Physiotherapy Clinic</h1>
+          <p>Patient care &amp; visit records</p>
+        </div>
+      </div>
+      <div class="top-actions"><button class="btn light staff-exit" id="staffLogout" type="button">Lock clinic
+          workspace</button><button class="btn light" id="exportBtn">Export Excel workbook</button><button
+          class="btn light" id="backupBtn">Backup data</button><button class="btn light" id="restoreBtn">Restore
+          backup</button><input id="restoreFile" type="file" accept="application/json" class="hidden"></div>
+    </header>
+    <main class="wrap">
+      <div class="notice">Records are saved on this device in this browser. Export the Excel workbook regularly and keep
+        a backup. A standalone browser page cannot silently write into a file on your computer; export an updated
+        workbook whenever needed.</div>
+      <nav class="tabs"><button class="tab active" data-view="patientFormView">Add Patients</button><button class="tab"
+          data-view="patientsView">Patients</button><button class="tab" data-view="doctorView">Doctor</button><button
+          class="tab" data-view="visitsView">Attendance</button><button class="tab"
+          data-view="clinicView">InClinic</button><button class="tab" data-view="homeView">HomeVisit</button><button
+          class="tab" data-view="invoiceView">Invoice</button><button class="tab"
+          data-view="dashboardView">Dashboard</button><button class="tab" data-view="adminView">Administrator</button>
+      </nav>
+      <section id="dashboardView" class="view">
+        <div class="statrow" id="stats"></div>
+        <div class="card">
+          <h2>Clinic performance</h2>
+          <p class="fine">Completed visit count and fees by month</p>
+          <div id="performanceChart" style="overflow:auto"></div>
+        </div>
+        <div class="grid">
+          <div class="card">
+            <h2>Recent activity</h2>
+            <div id="recentActivity"></div>
+          </div>
+          <div class="card">
+            <h2>Visit completion</h2>
+            <div id="completionSummary"></div>
+          </div>
+        </div>
+      </section>
+      <section id="patientsView" class="view">
+        <div class="card">
+          <div class="subhead">
+            <div>
+              <h2>Patient register</h2>
+              <div class="fine">Visit counts are from recorded completed sessions. Use each patient's invoice for a
+                dated statement.</div>
+            </div><button class="btn primary" id="newPatientBtn">＋ Add patient</button>
+          </div>
+          <div class="toolbar" style="margin-top:14px"><input id="patientSearch"
+              placeholder="Search name, patient ID, phone…" aria-label="Search patients"><select id="patientModeFilter"
+              style="max-width:190px">
+              <option value="">All patients / modes</option>
+              <option value="Inclinic">In clinic patients</option>
+              <option value="HomeVisit">Home visit patients</option>
+            </select></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Patient</th>
+                  <th>ID</th>
+                  <th>Age / gender</th>
+                  <th>Mobile number</th>
+                  <th>Starting date</th>
+                  <th>Mode</th>
+                  <th>Current date</th>
+                  <th>Total days</th>
+                  <th>Visits / fees</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="patientRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section id="patientFormView" class="view active">
+        <form id="patientForm"><input type="hidden" id="editId">
+          <div class="grid">
+            <div class="card">
+              <h2>Patient details</h2>
+              <div class="fields">
+                <div class="field"><label for="pPhone">Mobile number *</label><input id="pPhone" type="tel"
+                    inputmode="tel" autocomplete="tel" required placeholder="Enter mobile number first"></div>
+                <div class="field"><label for="pName">Patient name *</label><input id="pName" required
+                    autocomplete="name"></div>
+                <div class="field"><label for="pId">Patient ID (generated from mobile)</label><input id="pId" readonly>
+                  <div class="fine">Format: SPC-&lt;mobile number&gt;</div>
+                </div>
+                <div class="field"><label for="pAge">Age</label><input id="pAge" type="number" min="0" max="130"></div>
+                <div class="field"><label for="pGender">Gender</label><select id="pGender">
+                    <option value="">Select</option>
+                    <option>Female</option>
+                    <option>Male</option>
+                    <option>Other</option>
+                    <option>Prefer not to say</option>
+                  </select></div>
+                <div class="field"><label for="pStart">Starting date</label><input id="pStart" type="date"></div>
+                <div class="field full"><label for="pAddress">Address</label><textarea id="pAddress"
+                    autocomplete="street-address"></textarea></div>
+                <div class="field full"><label for="pDiagnosis">Diagnosis</label><textarea id="pDiagnosis"></textarea>
+                </div>
+                <div class="field full"><label for="pAssessment">Assessment</label><textarea
+                    id="pAssessment"></textarea></div>
+              </div>
+            </div>
+            <div class="buttons"><button class="btn primary" type="submit">Save patient</button><button class="btn"
+                type="button" id="cancelPatient">Cancel</button></div>
+        </form>
+      </section>
+      <section id="doctorView" class="view">
+        <div class="card">
+          <h2>Doctor · patient setting, treatment &amp; notes</h2>
+          <p class="fine">Choose the patient’s visit setting, rate, prescribed treatments, and add clinical comments.
+          </p>
+          <form id="doctorForm">
+            <div class="fields">
+              <div class="field"><label for="doctorPatient">Patient *</label><select id="doctorPatient" required>
+                  <option value="">Choose patient</option>
+                </select></div>
+              <div class="field"><label for="doctorMode">Treatment setting *</label><select id="doctorMode" required>
+                  <option value="">Choose setting</option>
+                  <option value="Inclinic">In clinic</option>
+                  <option value="HomeVisit">Home visit</option>
+                </select></div>
+              <div class="field"><label for="doctorPrice">Price per completed visit (₹) *</label><input id="doctorPrice"
+                  type="number" min="0" step="0.01" required inputmode="decimal"></div>
+              <div class="field full"><label>Treatment type</label>
+                <div id="doctorTreatmentOptions"></div>
+                <div class="checks" style="margin-top:10px"><label class="check"><input type="checkbox"
+                      name="doctorTreatment" value="__OTHER__">Other</label></div>
+              </div>
+              <div class="field full"><label for="doctorOtherTreatment">Other treatment (if selected)</label><input
+                  id="doctorOtherTreatment" placeholder="Enter another treatment type"></div>
+              <div class="field full"><label for="doctorNotes">Doctor comments</label><textarea id="doctorNotes"
+                  placeholder="Enter treatment details, progress, or clinical comments…"
+                  style="min-height:130px"></textarea></div>
+            </div>
+            <div class="buttons"><button class="btn primary" type="submit">Save doctor details</button></div>
+          </form>
+        </div>
+      </section>
+      <section id="patientDetailView" class="view">
+        <div class="card">
+          <div class="subhead">
+            <div>
+              <h2 id="detailName">Patient attendance</h2>
+              <div id="detailMeta" class="fine"></div>
+            </div>
+            <div class="buttons" style="margin:0"><button class="btn primary" id="detailAddAttendance">＋ Add
+                attendance</button><button class="btn" id="detailInvoice">Invoice</button></div>
+          </div>
+          <div class="statrow" id="detailStats" style="margin-top:16px"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Day</th>
+                  <th>Setting</th>
+                  <th>Attendance</th>
+                  <th>Fee</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody id="detailAttendance"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section id="visitsView" class="view">
+        <div class="card">
+          <h2>Mark attendance</h2>
+          <p class="fine">Select a registered patient and date, then mark Present or Absent. The setting and fee come
+            from the Doctor screen.</p>
+          <form id="visitForm">
+            <div class="fields">
+              <div class="field"><label for="vPatient">Patient *</label><select id="vPatient" required>
+                  <option value="">Choose patient</option>
+                </select></div>
+              <div class="field"><label for="vDate">Date *</label><input id="vDate" type="date" required></div>
+              <div class="field"><label for="vStatus">Attendance *</label><select id="vStatus" required>
+                  <option value="">Choose status</option>
+                  <option value="Completed">Present</option>
+                  <option value="Absent">Absent</option>
+                </select></div>
+            </div>
+            <div class="buttons"><button class="btn primary" type="submit">Save attendance</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Attendance log</h2>
+          <div class="toolbar"><input id="visitSearch" placeholder="Filter by patient or ID…"><select id="modeFilter"
+              style="max-width:180px">
+              <option value="">All settings</option>
+              <option>Inclinic</option>
+              <option>HomeVisit</option>
+            </select><button class="btn" id="clearVisitFilters">Clear filters</button></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Patient</th>
+                  <th>Patient ID</th>
+                  <th>Setting</th>
+                  <th>Attendance</th>
+                  <th>Treatments</th>
+                  <th>Fee</th>
+                  <th>Note</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="visitRows"></tbody>
+            </table>
+          </div>
+          <div id="visitTotals" class="fine" style="padding-top:12px"></div>
+        </div>
+      </section>
+      <section id="clinicView" class="view">
+        <div class="card">
+          <h2>In clinic tracker</h2>
+          <p class="fine">Patient visit history from starting date, completed treatment days, absences, and earned fees.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Patient</th>
+                  <th>ID</th>
+                  <th>Attendance</th>
+                  <th>Fee</th>
+                </tr>
+              </thead>
+              <tbody id="clinicRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section id="homeView" class="view">
+        <div class="card">
+          <h2>Home visit tracker</h2>
+          <p class="fine">Home visits completed, visits where patient was absent, and earned fees.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Patient</th>
+                  <th>ID</th>
+                  <th>Attendance</th>
+                  <th>Fee</th>
+                </tr>
+              </thead>
+              <tbody id="homeRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section id="adminView" class="view">
+        <div class="card">
+          <h2>Administrator · patient records</h2>
+          <p class="fine">Remove a patient record and all linked visit, attendance, and fee entries. This action cannot
+            be undone unless you have a backup.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Patient</th>
+                  <th>Patient ID</th>
+                  <th>Mobile number</th>
+                  <th>Registered</th>
+                  <th>Attendance records</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="adminPatientRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section id="invoiceView" class="view">
+        <div class="card no-print">
+          <div class="fields">
+            <div class="field"><label for="invoicePatient">Choose patient</label><select id="invoicePatient">
+                <option value="">Choose patient</option>
+              </select></div>
+            <div class="field"><label for="clinicName">Clinic name on invoice</label><input id="clinicName"
+                value="Sita Physiotherapy Clinic"></div>
+          </div>
+          <div class="buttons"><button class="btn primary" id="printInvoice" type="button">Print / Save as
+              PDF</button><button class="btn" id="shareInvoice" type="button">Share invoice</button></div>
+        </div>
+        <div class="card invoice-page" id="invoiceContent">
+          <div class="empty">Choose a patient to generate their invoice.</div>
+        </div>
+      </section>
+    </main>
+    <footer>Patient records are stored locally in your browser. Use “Export Excel workbook” to save patient and visit
+      sheets that open in Microsoft Excel.</footer>
+    <div id="toast" class="toast hidden" role="status"></div>
+  <script src="./clinic.js" defer></script>
+</body>
+</html>

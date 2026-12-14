@@ -1,65 +1,74 @@
-﻿# Run and deploy the Sita Physiotherapy Clinic website
+﻿# Sita Physiotherapy Clinic: local run and deployment
 
-This project is a static website. The page is `index.html`, its styles are in `css/style.css`, its behavior is in `js/script.js`, and its clinic mark is `images/logo.png`. The `assets/` folder is available for additional static assets. It has no React build step, package installation, or server-side database.
+## Project layout
 
-## Run it locally on Windows
+- index.html: public bilingual website
+- css/style.css: shared responsive styles
+- js/script.js: public website behavior; clears the old local passcode key
+- images/logo.png: clinic logo
+- clinic/index.html: clinic staff workspace
+- clinic/clinic.js: patient and clinic workspace behavior
+- assets/: space for additional static files
 
-1. Open PowerShell and change to the project folder:
+The clinic page is separate at /clinic/. It uses Cloudflare Access email one-time PIN for deployed authorization. A local file or local server does not provide that Cloudflare protection.
 
-   ```powershell
-   cd D:\SitaPhysiotherapyClinic
-   ```
+## Run locally on Windows
 
-2. Start a local web server (Python launcher required):
+1. Open PowerShell and enter the project folder:
 
-   ```powershell
-   py -m http.server 8000
-   ```
+    cd D:\SitaPhysiotherapyClinic
 
-3. Open <http://localhost:8000> in your browser. The home page should load. Stop the server with **Ctrl+C**.
+2. Start a local server:
 
-If Python is not installed, you can open `index.html` directly in a browser. The local server is the more reliable way to preview links and browser storage.
+    py -m http.server 8000
 
-## Check the main flows
+3. Visit http://localhost:8000 for the public site. Visit http://localhost:8000/clinic/ for the clinic workspace. Stop the server with Ctrl+C.
 
-- Switch between English and Hindi from the top navigation.
-- Use the offer estimator. Current examples: 7-day in-clinic is ₹300/session (40% off ₹500); 7-day home visit is ₹735/session (2% off ₹750).
-- Submit a sample enquiry. WhatsApp should open with the prepared message; review and send it in WhatsApp. The site does not send the message automatically. Allow pop-ups if your browser blocks the new tab.
-- Open **Clinic staff**. On the first use in a browser, create a passcode of at least eight characters; then lock and unlock the workspace.
+Cloudflare Access does not run on localhost. Do not enter real patient records while testing locally.
 
-A test pass on this version confirmed JavaScript syntax, unique static element IDs, the staff gate flow, these two offer estimates, and the WhatsApp enquiry URL. These checks do not replace a browser review on your own phone and computer.
+## Publish the site to Cloudflare Pages
 
-## Publish on Cloudflare Pages (manual upload)
+This project has no build step. Upload the whole site tree so the clinic page, its script, shared CSS, and logo are included.
 
-This is the quickest option for the current static website. A Direct Upload project cannot later be converted to a Git-integrated project; if you want automatic deploys from GitHub, create a Git-integrated project from the start instead. See [Cloudflare Direct Upload documentation](https://developers.cloudflare.com/pages/get-started/direct-upload/).
+1. Prepare an upload folder:
 
-1. Make a clean upload folder containing the site entry file at its top level:
+    cd D:\SitaPhysiotherapyClinic
+    New-Item -ItemType Directory -Force .\cloudflare-upload
+    Copy-Item .\index.html .\cloudflare-upload\index.html -Force
+    Copy-Item .\css .\cloudflare-upload\css -Recurse -Force
+    Copy-Item .\js .\cloudflare-upload\js -Recurse -Force
+    Copy-Item .\images .\cloudflare-upload\images -Recurse -Force
+    Copy-Item .\assets .\cloudflare-upload\assets -Recurse -Force
+    Copy-Item .\clinic .\cloudflare-upload\clinic -Recurse -Force
 
-   ```powershell
-   cd D:\SitaPhysiotherapyClinic
-   New-Item -ItemType Directory -Force .\cloudflare-upload
-   Copy-Item .\index.html .\cloudflare-upload\index.html -Force
-   Copy-Item .\css .\cloudflare-upload\css -Recurse -Force
-   Copy-Item .\js .\cloudflare-upload\js -Recurse -Force
-   Copy-Item .\images .\cloudflare-upload\images -Recurse -Force
-   Copy-Item .\assets .\cloudflare-upload\assets -Recurse -Force
-   ```
+2. In the Cloudflare dashboard, open Workers & Pages, choose Create application, continue to Pages, and select Drag and drop your files.
+3. Name the project sita-physiotherapy-clinic if available. Upload the contents of cloudflare-upload with index.html directly at the root, then deploy.
 
-   You can make the folder using File Explorer instead. The folder you upload must contain `index.html` directly, plus the `css`, `js`, `images`, and `assets` folders beside it. Do not put the whole project one level deeper.
+Cloudflare Direct Upload accepts a folder or ZIP. A Direct Upload project cannot later be converted to Git integration. See the [Cloudflare Direct Upload guide](https://developers.cloudflare.com/pages/get-started/direct-upload/).
 
-2. Sign in to the [Cloudflare dashboard](https://dash.cloudflare.com/), open **Workers & Pages**, choose **Create application**, continue to **Pages**, then choose **Drag and drop your files**.
-3. Enter the project name `sita-physiotherapy-clinic` if it is available, drag the `cloudflare-upload` folder into the upload area, and select **Deploy site**. Cloudflare then uses `sita-physiotherapy-clinic.pages.dev` as the branded URL; if that name is already taken, choose an available variation such as `sita-physio-bettiah`.
-4. Open the resulting `<project-name>.pages.dev` address and check the home page, language selector, offer calculator, phone link, and enquiry-to-WhatsApp flow.
-5. To publish a later edit, copy the updated `index.html` and changed `css`, `js`, `images`, or `assets` files into their matching paths under `cloudflare-upload`, then create a new deployment for the existing project in the Cloudflare dashboard.
+## Enable email code authorization for clinic staff
 
-Cloudflare's dashboard labels may change. Its current upload guide lists both a folder and a ZIP as supported drag-and-drop inputs. Keep `index.html` at the root of the uploaded assets so it serves as the home page.
+The application no longer requests or stores a clinic passcode. Cloudflare Access sends and verifies email one-time PINs. Set up this policy in your Cloudflare account before sharing the public site.
 
-## Optional: deploy from GitHub for automatic updates
+1. In Cloudflare Zero Trust, open Integrations > Identity providers > Add new identity provider and add One-time PIN if it is not already configured.
+2. Open Access > Applications and create a Self-hosted application for the Pages hostname. Add both paths /clinic and /clinic/* so the clinic page and its script require authentication while the public homepage remains open.
+3. Create an Allow policy that includes only the exact email addresses for clinic staff and doctors. Do not select Everyone or all valid email login methods.
+4. If you use a custom domain, add that hostname and the same clinic paths to the Access application too.
+5. Test in a private browser window:
+   - The public homepage opens without an Access prompt.
+   - /clinic/ requests an email address and one-time code.
+   - An approved email receives a code and can open the workspace.
+   - An email outside the allow-list cannot open it.
 
-Choose this route before creating the Pages project if you want Cloudflare to redeploy after each push. The current folder is not a Git repository, so first create a GitHub repository and commit the project files. In Cloudflare, use **Workers & Pages → Create application → Pages → Import an existing Git repository**, authorize GitHub, and select the repository. This site has no build step; use the static-site configuration in Cloudflare's [Git integration guide](https://developers.cloudflare.com/pages/get-started/git-integration/) and ensure the deployed output includes a top-level `index.html`. Cloudflare's [static HTML guide](https://developers.cloudflare.com/pages/framework-guides/deploy-anything/) describes the no-build setup.
+Cloudflare PINs are single-use and expire after 10 minutes. Requesting a new PIN invalidates the previous one. There is no app password to reset; staff can request a fresh code. Cloudflare manages the authenticated Access session, not this app's local storage. See Cloudflare's [One-time PIN documentation](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) and [application path documentation](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/).
 
-## Patient-record and enquiry limitations
+Cloudflare Pages has separate controls for production, preview deployments, and custom domains. Confirm the production hostname and clinic paths are protected; securing previews alone does not protect the live site. See [Cloudflare Pages Access setup](https://developers.cloudflare.com/pages/platform/known-issues/#enable-access-on-your-pagesdev-domain).
 
-The current clinic workspace stores data in the browser's local storage. The passcode is a local screen lock, not authentication: it does not protect records from someone who can inspect that browser or the website files. A public Cloudflare deployment does not create a shared clinic database, and a visitor's browser data is separate from the clinic's browser data. Do not enter real patient records into a publicly hosted copy. Before using this for clinic records, move the staff module behind real staff authentication and a protected backend/database.
+To publish later changes, copy the updated files into their matching paths under cloudflare-upload and create a new deployment for the Pages project.
 
-The enquiry form prepares a WhatsApp message for the visitor to review and send. The email address was not provided, so the page uses the clinic phone number instead of inventing one. Confirm offer terms, availability, and prices with the clinic before publishing promotions.
+## Data storage limitation
+
+Cloudflare Access controls who can load the clinic application, but patient records remain in the browser's local storage. Records do not sync between staff devices and are not backed up to a server. Use a protected backend/database with staff roles and audit history before relying on this as the clinic's central patient-record system.
+
+The enquiry form prepares a WhatsApp message for the visitor to review and send. It does not submit the message automatically.
+
