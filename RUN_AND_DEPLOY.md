@@ -48,7 +48,7 @@ This is the quickest option for the current static website. A Direct Upload proj
    You can make the folder using File Explorer instead. The folder you upload must contain `index.html` directly, plus the `css`, `js`, `images`, and `assets` folders beside it. Do not put the whole project one level deeper.
 
 2. Sign in to the [Cloudflare dashboard](https://dash.cloudflare.com/), open **Workers & Pages**, choose **Create application**, continue to **Pages**, then choose **Drag and drop your files**.
-3. Enter a project name, drag the `cloudflare-upload` folder into the upload area, and select **Deploy site** (or the dashboard's equivalent confirmation).
+3. Enter the project name `sita-physiotherapy-clinic` if it is available, drag the `cloudflare-upload` folder into the upload area, and select **Deploy site**. Cloudflare then uses `sita-physiotherapy-clinic.pages.dev` as the branded URL; if that name is already taken, choose an available variation such as `sita-physio-bettiah`.
 4. Open the resulting `<project-name>.pages.dev` address and check the home page, language selector, offer calculator, phone link, and enquiry-to-WhatsApp flow.
 5. To publish a later edit, copy the updated `index.html` and changed `css`, `js`, `images`, or `assets` files into their matching paths under `cloudflare-upload`, then create a new deployment for the existing project in the Cloudflare dashboard.
 
