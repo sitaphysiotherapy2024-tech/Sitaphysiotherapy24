@@ -1,99 +1,109 @@
-﻿# Sita Physiotherapy Clinic: local run and secure staff deployment
+# Sita Physiotherapy Clinic: local run and deployment
 
-## Project layout
+## Application structure
 
-- index.html: public bilingual website
-- css/style.css: shared responsive styles
-- js/script.js: public website behavior
-- images/logo.png: clinic logo
-- clinic/index.html and clinic/clinic.js: clinic staff workspace
-- functions/: Cloudflare Pages server functions for authentication and staff administration
-- migrations/0001_staff.sql: D1 staff allow-list schema
-- wrangler.jsonc: Pages Functions and D1 configuration
+- `index.html`, `css/`, `js/`, `images/`: public bilingual clinic website.
+- `staff-login/`: separate email-code sign-in page.
+- `clinic/`: protected clinic workspace and administrator staff controls.
+- `functions/`: Cloudflare Pages Functions for OTP, sessions, staff authorization, and Google Sheets access.
+- `migrations/`: D1 schema for the staff cache, OTP challenges, and sessions.
+- `wrangler.jsonc`: Pages deployment, D1 binding, Google Sheet ID, and sender address.
 
-The clinic page is protected twice: Cloudflare Access verifies an email one-time PIN, then a Pages Function verifies the signed Access token and confirms that the email is active in the staff database. An email code by itself does not grant clinic access.
+The Google Sheet is the clinic staff directory. D1 stores short-lived hashed OTP challenges and sessions, and mirrors authorized staff for fast checks on every protected page/API request. OTP codes are never written to the Sheet or saved in browser storage. OTP email is sent through Resend.
 
-## Run the public site locally
+## No-cost starting setup
 
-1. Open PowerShell in the project folder:
+You do not need to buy a Cloudflare Workers subscription just to start with this design. Cloudflare currently includes Workers Free, D1 Free, and Pages Functions within daily quotas. D1 Free includes up to 5 million rows read per day, 100,000 rows written per day, and 5 GB total database storage. If a free daily limit is reached, D1 requests fail until the quota resets; Cloudflare does not automatically upgrade the account. Resend Free currently includes 3,000 emails per month with a 100-email daily limit. Check the providers’ pricing pages before launch because plan limits can change.
 
-    cd D:\SitaPhysiotherapyClinic
+The app uses D1 only for OTP/session security state, not patient records. You can stay on free plans while usage fits the included quotas and move to paid capacity later if traffic grows.
 
-2. Start a simple static preview:
+## 1. Create the staff register in Google Drive
 
-    py -m http.server 8000
+1. Create a new Google Sheet named `Sita_Clinic_UserManagement`.
+2. Rename the first worksheet to `Users`.
+3. Put these headers in row 1, in this order:
 
-3. Open http://localhost:8000. Stop the server with Ctrl+C.
+   `User_ID | Full_Name | Email | Mobile | Role | Status | Created_Date | Updated_Date`
 
-The public homepage can be previewed this way. The clinic route intentionally requires Cloudflare Access and a configured D1 database, so do not enter real patient data into a static local preview.
+4. Add the first administrator as row 2. Use the actual administrator email that will sign in. The role must be `admin` and status `Active`. Example:
 
-## Configure Cloudflare
+   `SIT001 | Clinic Administrator | owner@example.com |  | admin | Active | 14-12-2026 | 14-12-2026`
 
-This version uses Pages Functions and D1, so deploy it with Wrangler. Dashboard drag-and-drop upload does not build the Functions.
+   Replace the example email and dates. Do not use a shared/public link for the sheet.
 
-1. Install Node.js and npm if needed, then sign in:
+## 2. Give the Cloudflare Worker access to the Sheet
 
-    npx wrangler login
+1. In Google Cloud Console, create or select a project and enable the Google Sheets API.
+2. Create a service account and a JSON key. The Worker uses this account only for the specific Sheet shared with it.
+3. Open the JSON key locally and copy its `client_email`. Share the Google Sheet with that address as **Editor**. Do not share it publicly.
+4. Copy the spreadsheet ID from its URL. It is the part between `/d/` and `/edit`.
+5. In `wrangler.jsonc`, set `GOOGLE_SHEET_ID` to that ID.
 
-2. Create the Pages project:
+Google documents direct sharing of a specific Workspace file with a service account; the service account does not need broad Google account access. Keep the downloaded JSON key private and out of Git.
 
-    npx wrangler pages project create sita-physiotherapy-clinic
+## 3. Configure email OTP
 
-3. Create the staff database:
+1. Create a Resend account and verify a sender domain you control.
+2. Set `OTP_FROM_EMAIL` in `wrangler.jsonc` to a sender on that verified domain, for example `Sita Clinic <signin@yourdomain.in>`.
+3. Keep the Resend API key private. The Worker sends codes using Resend’s email API.
 
-    npx wrangler d1 create sita-clinic-auth
+## 4. Configure Cloudflare Pages and D1
 
-   Copy the returned database_id into wrangler.jsonc, replacing REPLACE_WITH_D1_DATABASE_ID.
+Open PowerShell in the repository and sign in to Wrangler:
 
-4. Create the staff table remotely:
+```powershell
+npx wrangler login
+npx wrangler pages project create sita-physiotherapy-clinic
+```
 
-    npx wrangler d1 execute sita-clinic-auth --remote --file migrations/0001_staff.sql
+The project currently has a D1 database binding configured in `wrangler.jsonc`. If that database ID belongs to your Cloudflare account, apply the migrations:
 
-5. Create the first administrator directly in D1. Replace the example email with the clinic owner’s email:
+```powershell
+npx wrangler d1 migrations apply sita-clinic-auth --remote
+```
 
-    npx wrangler d1 execute sita-clinic-auth --remote --command "INSERT INTO staff_members (email, full_name, role, active) VALUES ('owner@example.com', 'Clinic Administrator', 'admin', 1);"
+If the database ID is not in your account, create a D1 database, then replace `database_id` and `database_name` in `wrangler.jsonc` before applying migrations.
 
-   This one-time bootstrap is required because there is no administrator yet who could add the first account. Keep the administrator email private and controlled by the clinic.
+Set these as Cloudflare Pages secrets. Wrangler prompts for each value; never commit these values or paste them into source files:
 
-6. In Cloudflare Zero Trust, add the One-time PIN identity provider if it is not configured:
-   Integrations > Identity providers > Add new identity provider > One-time PIN.
+```powershell
+npx wrangler pages secret put GOOGLE_SERVICE_ACCOUNT_EMAIL --project-name sita-physiotherapy-clinic
+npx wrangler pages secret put GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY --project-name sita-physiotherapy-clinic
+npx wrangler pages secret put RESEND_API_KEY --project-name sita-physiotherapy-clinic
+npx wrangler pages secret put OTP_SECRET --project-name sita-physiotherapy-clinic
+npx wrangler pages secret put SESSION_SECRET --project-name sita-physiotherapy-clinic
+```
 
-7. Add a Self-hosted Access application for the Pages hostname. Protect both paths:
-   - /clinic*
-   - /api/*
+Use a cryptographically random value of at least 32 bytes for each of `OTP_SECRET` and `SESSION_SECRET`; use different values. The private key value is the PEM `private_key` field from the Google service-account JSON, including its BEGIN/END lines.
 
-   The public homepage at / stays public. The API path must be protected too.
+The existing Cloudflare Access application for `/clinic*` or `/api/*` must be removed or its path rules disabled, because this application now performs its own email OTP flow. Keep the public homepage outside any sign-in rule.
 
-8. Set the Access policy to allow the One-time PIN login method. The Pages Function then checks every authenticated email against D1 before serving /clinic or any /api response. Unregistered addresses receive an access-denied response even if they complete the email-code screen.
+Deploy the site and its Functions:
 
-9. In the Access application’s Additional settings, copy its Application Audience tag. In wrangler.jsonc, replace:
-   - https://YOUR-TEAM.cloudflareaccess.com with your Cloudflare Zero Trust team domain.
-   - REPLACE_WITH_ACCESS_APPLICATION_AUD with the Access application Audience tag.
+```powershell
+npx wrangler pages deploy . --project-name sita-physiotherapy-clinic
+```
 
-10. Deploy the site and its Functions:
+## 5. Sign in and register clinic users
 
-    npx wrangler pages deploy . --project-name sita-physiotherapy-clinic
+1. Open the public homepage and choose **Clinic staff** or **Clinic staff sign in**. Both lead to `/staff-login/`.
+2. Enter the administrator email from the `Users` sheet. The Worker checks that the account is active, emails a six-digit code, and accepts at most five verification attempts. Codes expire after 10 minutes; requests are limited to one per email per minute.
+3. After signing in, use **Administrator → Manage staff access** to add doctors and clinic staff. The app writes their role and status to the `Users` sheet.
+4. Deactivate an account from the same administrator screen. Its D1 access is disabled and future OTP requests are refused.
+5. Verify that an unregistered email receives no code and cannot open `/clinic/`.
 
-If Access cannot attach path-specific rules to the Pages hostname in your account, use a custom domain on Cloudflare and create the same path-specific Access application for that domain. Do not enable an Access rule over the entire public-site hostname, because that would also require patients to sign in to the public homepage.
+Only an administrator can add or deactivate staff through the app. Protect the Sheet itself with Google Drive sharing permissions; people with direct Sheet edit access can change its contents outside the app.
 
-## Register staff and sign in
+## Local preview
 
-After the first administrator is seeded and the deployment is configured:
+To preview only the public homepage without Cloudflare services:
 
-1. Open the deployed homepage and select Clinic staff.
-2. Cloudflare asks for the staff email and emails a one-time PIN.
-3. The Pages Function checks that the email is active in D1. Only then does it serve the clinic workspace.
-4. Open Administrator > Manage staff access. Add the staff member’s name, email, and Doctor or Clinic staff role.
-5. The staff member can now sign in with their email and a new one-time PIN.
-6. Remove access from the same Administrator screen. Deactivated accounts are denied on their next request.
+```powershell
+py -m http.server 8000
+```
 
-PINs are single-use and expire after 10 minutes. Requesting a new PIN invalidates the prior code. There is no application password to reset. The app never stores an auth password in browser storage; Cloudflare manages its Access session.
+Open `http://localhost:8000`. This static preview does not run Functions, Google Sheets access, OTP, or the protected clinic page. To exercise those locally, configure Wrangler’s local D1 and `.dev.vars` with test credentials, then use `npx wrangler pages dev .`.
 
-Test with one registered email and one unregistered email. The registered address should open the clinic workspace. The unregistered address must receive an access-denied response after the PIN step. Also verify that the public homepage remains open without authentication.
+## Current patient-data limitation
 
-## Patient-record storage
-
-The staff registry and roles are stored in Cloudflare D1. Existing patient records still use browser local storage and do not sync between staff devices. This authentication change does not create a central patient database or server backups. Add protected server-side patient storage and audit logging before using the app as a shared clinical record system.
-
-The public enquiry form prepares a WhatsApp message for the visitor to review and send; it does not send automatically.
-
+Patient and visit records remain in browser local storage, so they do not synchronize between staff devices. The staff sign-in and directory are server-authorized, but this change does not move clinical records to protected server storage or add backups/audit history. Do not treat local browser storage as a shared clinic record system.

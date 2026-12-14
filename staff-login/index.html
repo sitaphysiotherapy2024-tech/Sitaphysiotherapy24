@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#126b67">
+  <title>Clinic staff sign in | Sita Physiotherapy Clinic</title>
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="icon" type="image/png" href="../images/logo.png">
+  <style>
+    body{min-height:100vh;background:#f2f7f6;display:grid;place-items:center;padding:20px}
+    .login-card{width:min(100%,460px);background:#fff;border:1px solid #dbe8e6;border-radius:22px;padding:30px;box-shadow:0 20px 60px #173c3914}
+    .login-brand{display:flex;align-items:center;gap:12px;color:#135f5b;font-weight:750;font-size:1.1rem;margin-bottom:24px}
+    .login-brand img{width:58px;height:58px;object-fit:contain}
+    .login-card h1{font-size:1.8rem;margin:0 0 8px;color:#183b39}
+    .login-card p{color:#647775;line-height:1.55}
+    .login-card label{display:block;font-weight:650;margin:16px 0 7px}
+    .login-card input{width:100%;padding:13px;border:1px solid #cbd9d7;border-radius:10px;font:inherit}
+    .login-card button{width:100%;margin-top:16px;cursor:pointer;border:0}
+    .login-message{min-height:24px;font-size:.93rem}
+    .login-back{display:inline-block;margin-top:16px;color:#176c66}
+  </style>
+</head>
+<body>
+  <main class="login-card">
+    <div class="login-brand"><img src="../images/logo.png" alt="Sita Physiotherapy Clinic logo"><span>Sita Physiotherapy Clinic<br><small>Staff portal</small></span></div>
+    <h1>Clinic staff sign in</h1>
+    <p>Enter your registered clinic email. We’ll email you a one-time code. Only active staff registered by an administrator can access the clinic workspace.</p>
+    <form id="requestCodeForm">
+      <label for="staffEmail">Clinic email</label>
+      <input id="staffEmail" type="email" autocomplete="email" required maxlength="254" placeholder="name@example.com">
+      <button class="pubbtn" type="submit">Email me a sign-in code</button>
+    </form>
+    <form id="verifyCodeForm" hidden>
+      <label for="otpCode">Six-digit email code</label>
+      <input id="otpCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000">
+      <button class="pubbtn" type="submit">Verify code and continue</button>
+    </form>
+    <p class="login-message" id="loginMessage" role="status" aria-live="polite"></p>
+    <a class="login-back" href="/">← Back to clinic website</a>
+  </main>
+  <script src="login.js" defer></script>
+</body>
+</html>

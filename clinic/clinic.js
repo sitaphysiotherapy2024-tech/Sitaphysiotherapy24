@@ -875,6 +875,11 @@ try { localStorage.removeItem("sitaClinicStaffPasscodeV1"); } catch {}
   const form = document.getElementById("staffRegisterForm");
   if (!form) return;
 
+  document.getElementById("staffLogoutBtn")?.addEventListener("click", async () => {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+    location.replace("/staff-login/");
+  });
+
   const adminTab = document.querySelector('.tab[data-view="adminView"]');
   const message = document.getElementById("staffMessage");
   const rows = document.getElementById("staffRows");
@@ -919,11 +924,15 @@ try { localStorage.removeItem("sitaClinicStaffPasscodeV1"); } catch {}
   (async () => {
     try {
       const current = await api("/api/me");
+      if (current.role === "staff") {
+        document.querySelector('.tab[data-view="doctorView"]')?.classList.add("hidden");
+        document.getElementById("doctorView")?.classList.add("hidden");
+      }
       if (current.role !== "admin") return;
       adminTab?.classList.remove("hidden");
       await loadStaff();
     } catch {
-      showMessage("Administrator tools are unavailable. Confirm your staff role and Cloudflare setup.", true);
+      showMessage("Administrator tools are unavailable. Confirm your administrator role and Google Sheet connection.", true);
     }
   })();
 
@@ -938,6 +947,7 @@ try { localStorage.removeItem("sitaClinicStaffPasscodeV1"); } catch {}
         body: JSON.stringify({
           fullName: document.getElementById("staffFullName").value.trim(),
           email: document.getElementById("staffEmail").value.trim(),
+          mobile: document.getElementById("staffMobile").value.trim(),
           role: document.getElementById("staffRole").value,
         }),
       });

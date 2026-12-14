@@ -16,7 +16,7 @@
           <p>Patient care &amp; visit records</p>
         </div>
       </div>
-      <div class="top-actions"><a class="btn light staff-exit" href="/cdn-cgi/access/logout?returnTo=%2F">Sign out</a><button
+      <div class="top-actions"><button class="btn light staff-exit" id="staffLogoutBtn" type="button">Sign out</button><button
           class="btn light" id="exportBtn">Export Excel workbook</button><button
           class="btn light" id="backupBtn">Backup data</button><button class="btn light" id="restoreBtn">Restore
           backup</button><input id="restoreFile" type="file" accept="application/json" class="hidden"></div>
@@ -299,6 +299,7 @@
             <div class="fields">
               <div class="field"><label for="staffFullName">Staff name *</label><input id="staffFullName" required maxlength="100" autocomplete="name"></div>
               <div class="field"><label for="staffEmail">Staff email *</label><input id="staffEmail" type="email" required maxlength="254" autocomplete="email"></div>
+                <div class="field"><label for="staffMobile">Mobile</label><input id="staffMobile" type="tel" maxlength="20" autocomplete="tel"></div>
               <div class="field"><label for="staffRole">Role *</label><select id="staffRole" required><option value="doctor">Doctor</option><option value="staff">Clinic staff</option></select></div>
             </div>
             <div class="buttons"><button class="btn primary" type="submit">Register staff</button></div>

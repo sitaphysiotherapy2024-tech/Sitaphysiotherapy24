@@ -25,3 +25,6 @@ cloudflare-upload/
 Thumbs.db
 Desktop.ini
 JenkinsAndGitHub_Credential.txt
+credentials.json
+google-service-account*.json
+*-service-account*.json
