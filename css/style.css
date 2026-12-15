@@ -500,6 +500,11 @@ details.treatment-group .checks {
   align-items: center;
   gap: 16px;
 }
+.pubdrop { position: relative; }
+.pubsubmenu { display: none; position: absolute; top: 100%; left: 0; min-width: 170px; padding: 8px; background: #fff; border: 1px solid #e4ebe5; border-radius: 12px; box-shadow: 0 10px 28px #1232; }
+.pubsubmenu a { display: block; padding: 9px 10px; border-radius: 7px; white-space: nowrap; }
+.pubsubmenu a:hover { background: #f1f7f3; }
+.pubdrop:hover .pubsubmenu, .pubdrop:focus-within .pubsubmenu { display: block; }
 .publinks a,
 .public a {
   color: inherit;
