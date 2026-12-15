@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { validateStagingConfig } from "../scripts/validate-staging-config.js";
 
-const staging = JSON.parse(readFileSync(new URL("../wrangler.staging.jsonc", import.meta.url), "utf8"));
-const production = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+const parseConfig = (url) => JSON.parse(readFileSync(url, "utf8").replace(/^\uFEFF/, ""));
+const staging = parseConfig(new URL("../wrangler.jsonc", import.meta.url));
+const production = parseConfig(new URL("../wrangler.production.jsonc", import.meta.url));
 
 test("staging config uses a separate project and rejects unresolved resource/config placeholders", () => {
   assert.deepEqual(validateStagingConfig(staging, production), [], "the configured, isolated staging resources should validate");
@@ -16,7 +17,7 @@ test("staging config uses a separate project and rejects unresolved resource/con
   assert.ok(errors.some((message) => message.includes("GOOGLE_SHEET_ID")));
   assert.ok(errors.some((message) => message.includes("Apps Script URL")));
   assert.equal(errors.length, 2, "the approved staging D1 ID is accepted while unresolved Google values remain guarded");
-  assert.equal(staging.name, "sitaphysio-staging");
+  assert.equal(staging.name, "sitaphysio-stage");
   assert.equal(staging.d1_databases[0].database_name, "sita-clinic-staging-db");
   assert.equal(staging.d1_databases[0].database_id, "07d6450f-5896-4373-83b7-92bb106df0f6");
   assert.equal(production.name, "sitaphysio");
@@ -48,11 +49,11 @@ test("staging config accepts a complete isolated setup and rejects production ID
   assert.ok(validateStagingConfig(unapprovedDatabase, production).some((message) => message.includes("owner-approved staging database")));
 });
 
-test("staging build and deploy scripts are pinned to the staging config and Pages project", () => {
+test("staging build is validated and Cloudflare Git integration owns deployment", () => {
   const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.match(packageJson.scripts["build:staging"], /validate:staging/);
-  assert.match(packageJson.scripts["deploy:staging"], /--project-name sitaphysio-staging/);
-  assert.match(packageJson.scripts["deploy:staging"], /--config wrangler\.staging\.jsonc/);
-  assert.match(packageJson.scripts["deploy:pages"], /--project-name sitaphysio(?:\s|$)/);
-  assert.doesNotMatch(packageJson.scripts["deploy:staging"], /--project-name sitaphysio(?:\s|$)/);
+  assert.match(packageJson.scripts["pages:dev:staging"], /--env-file \.dev\.vars\.staging/);
+  assert.doesNotMatch(packageJson.scripts["pages:dev:staging"], /--config/);
+  assert.equal(packageJson.scripts["deploy:staging"], undefined);
+  assert.equal(packageJson.scripts["deploy:pages"], undefined);
 });

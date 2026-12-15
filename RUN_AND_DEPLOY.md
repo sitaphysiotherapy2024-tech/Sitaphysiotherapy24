@@ -73,11 +73,10 @@ Use a cryptographically random value of at least 32 bytes for each of `CLINIC_SH
 
 The existing Cloudflare Access application for `/clinic*` or `/api/*` must be removed or its path rules disabled, because this application now performs its own email OTP flow. Keep the public homepage outside any sign-in rule.
 
-Build and validate the static output, then deploy it with the root `functions/` directory:
+Build and validate the static output before pushing to the deployment branch. Cloudflare Pages native Git integration builds and deploys that branch with the root `functions/` directory:
 
 ```powershell
 npm run build
-npx wrangler pages deploy dist --project-name sitaphysio
 ```
 
 The build copies only the public home page, staff-login page, protected clinic UI, their JavaScript/CSS, and required images into `dist/`. It never copies `.dev.vars`, credentials, source Functions, migrations, tests, or development files. Pages Functions remain in the project-root `functions/` directory; do not move them under `dist/`.
@@ -159,7 +158,7 @@ After the insert, verify exactly one `clinic_staff` row was created and that its
 For staging, use the already owner-approved `sita-clinic-staging-db` and the separate Pages project. Take and verify a staging backup, confirm its target ID, and review migration status before any staging migration. Production migration instructions below remain NOT YET AUTHORIZED.
 
 ```powershell
-npx wrangler d1 migrations apply sita-clinic-staging-db --remote --config wrangler.staging.jsonc
+npx wrangler d1 migrations apply sita-clinic-staging-db --remote --config wrangler.jsonc
 ```
 
 Review the staged schema and `PRAGMA foreign_key_check` results before considering any production work. Never point this command at the production binding by mistake.
@@ -181,7 +180,7 @@ Open `http://localhost:8000`. This static preview does not run Functions, Google
 3. Apply additive migrations only to Wrangler's local D1: `npx wrangler d1 migrations apply sita-clinic-auth --local` (includes migrations 0004 and 0005).
 4. Build and validate assets with `npm run build`, then start Pages Functions locally with `npm run pages:dev` and open the local staff sign-in page. Wrangler reads `./dist` from `wrangler.jsonc` and discovers Functions from the project-root `functions/` directory.
 
-`npm run validate:assets` checks the complete deployment output against an exact allowlist, checks expected Pages Function source routes remain at the project root, and scans text assets for secret names and credential markers. The `deploy:pages` script runs the build and validation before uploading `dist/`.
+`npm run validate:assets` checks the complete deployment output against an exact allowlist, checks expected Pages Function source routes remain at the project root, and scans text assets for secret names and credential markers. Cloudflare Pages native Git integration builds and deploys the branch; do not use GitHub Actions or a local `wrangler pages deploy` command for routine deployment.
 
 Do not use production patient data or production D1 for local tests. The automated test suite can run with `node --experimental-default-type=module --test tests/*.test.js` and does not require provider credentials.
 
@@ -191,7 +190,9 @@ The clinic workspace no longer uses browser storage for normal patient or visit 
 
 ## Staging setup (separate Pages project)
 
-Cloudflare Pages Wrangler configuration supports `preview` and `production`, not a named `staging` environment. Use the separate Pages project `sitaphysio-staging` with the dedicated `wrangler.staging.jsonc`; never deploy it using the production `wrangler.jsonc`. The staging file contains the verified owner-approved staging database ID, plus staging-only Google Sheet and HTTPS Apps Script placeholders. `npm run validate:staging` and `npm run build:staging` must fail until those Google values are replaced. The validator requires the approved staging database ID and rejects the production D1 ID, Sheet ID, Apps Script URL, and secrets in plain Wrangler vars.
+Cloudflare Pages native Git integration is used for deployment. On this `staging` branch, `wrangler.jsonc` is the active staging configuration for Pages project `sitaphysio-stage`, bound to the owner-approved staging D1 database. Cloudflare's Git integration for `sitaphysio-stage` must use the `staging` branch, Node.js 24, build command `npm run build:staging`, and output directory `dist`. A push to `staging` triggers the deployment. The production project `sitaphysio` remains connected to `main`; its production configuration is preserved in `wrangler.production.jsonc` on this branch only so validation can compare staging IDs and Google endpoints. The production branch continues to use its own `wrangler.jsonc`.
+
+The staging configuration contains only the staging D1 binding, staging Google Sheet ID, and staging HTTPS Apps Script URL. `wrangler.production.jsonc` is a validation reference, not the active configuration for the staging Pages project. Do not run GitHub Actions or `wrangler pages deploy` for routine deployment. `npm run validate:staging` compares `wrangler.jsonc` with `wrangler.production.jsonc` and rejects reused production resources, unresolved placeholders, and secrets stored in plain vars.
 
 Inventory existing resources before creating anything:
 
@@ -201,34 +202,33 @@ npx wrangler pages project list
 npx wrangler d1 list
 ```
 
-The owner approved and the account inventory confirmed the existing staging Pages project and D1 database. Do not create another project or D1 database. The read-only staging database inspection found only Cloudflare's internal `_cf_KV` metadata table and no application tables or records. The production Wrangler config remains bound to `sita-clinic-auth`.
+The owner approved and the account inventory confirmed the existing staging Pages project and D1 database. Do not create another project or D1 database. The staging database has the six approved migrations applied. On this branch, the production reference configuration remains bound to `sita-clinic-auth` in `wrangler.production.jsonc`.
 
 ```powershell
-Configure the two plain staging vars in `wrangler.staging.jsonc` (`GOOGLE_SHEET_ID` and `GOOGLE_APPS_SCRIPT_URL`) using a staging-only Sheet and Apps Script deployment. Configure `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`, `CLINIC_SHARED_SECRET`, `OTP_SECRET`, and `SESSION_SECRET` as encrypted Pages secrets for `sitaphysio-staging`, using staging-only values. Do not put secrets in Wrangler vars, and do not use the production staff Sheet or Apps Script deployment.
+Configure the two plain staging vars in the staging branch's `wrangler.jsonc` (`GOOGLE_SHEET_ID` and `GOOGLE_APPS_SCRIPT_URL`) using a staging-only Sheet and Apps Script deployment. Configure `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`, `CLINIC_SHARED_SECRET`, `OTP_SECRET`, and `SESSION_SECRET` as encrypted Pages secrets for `sitaphysio-stage`, using staging-only values. Do not put secrets in Wrangler vars, and do not use the production staff Sheet or Apps Script deployment.
 
 Before applying migrations, export a staging backup, inspect the target ID, then list and apply migrations only to the specifically named staging DB:
 
 ```powershell
-npx wrangler d1 info sita-clinic-staging-db --remote --config wrangler.staging.jsonc
+npx wrangler d1 info sita-clinic-staging-db --config wrangler.jsonc
 npx wrangler d1 export sita-clinic-staging-db --remote --output .wrangler/backups/staging-before-migrations.sql
-npx wrangler d1 migrations list sita-clinic-staging-db --remote --config wrangler.staging.jsonc
-npx wrangler d1 migrations apply sita-clinic-staging-db --remote --config wrangler.staging.jsonc
-npx wrangler d1 execute sita-clinic-staging-db --remote --config wrangler.staging.jsonc --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;"
-npx wrangler d1 execute sita-clinic-staging-db --remote --config wrangler.staging.jsonc --command "PRAGMA foreign_key_check;"
+npx wrangler d1 migrations list sita-clinic-staging-db --remote --config wrangler.jsonc
+npx wrangler d1 migrations apply sita-clinic-staging-db --remote --config wrangler.jsonc
+npx wrangler d1 execute sita-clinic-staging-db --remote --config wrangler.jsonc --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;"
+npx wrangler d1 execute sita-clinic-staging-db --remote --config wrangler.jsonc --command "PRAGMA foreign_key_check;"
 ```
 
 Seed the staging clinic and link an admin only after the staging admin account has been validated in the staging Sheet and synchronized into staging `staff_members`. Use the documented parameterized clinic seed SQL above with staging-only identifiers and email. Never run this against `sita-clinic-auth`.
 
-Build and deploy with the guarded staging scripts only:
+To validate locally before pushing to the staging branch:
 
 ```powershell
 npm run build:staging
-npx wrangler pages deploy dist --project-name sitaphysio-staging --branch staging --config wrangler.staging.jsonc
 ```
 
-The package script `npm run deploy:staging` performs those steps. `npm run deploy:pages` remains pinned to the production project and must not be used for staging. For local staging-config preview, use a separate ignored `.dev.vars.staging` file via `npm run pages:dev:staging`; do not load production `.dev.vars`.
+After validation, push the approved change to the `staging` branch. Cloudflare's `sitaphysio-stage` Git integration performs the deployment. The local preview command uses the active `wrangler.jsonc` and a separate ignored `.dev.vars.staging` file via `npm run pages:dev:staging`; do not load production `.dev.vars`.
 
-For staging, enable the Pages **Access policy** and secure both the primary `sitaphysio-staging.pages.dev` hostname and preview deployment hostnames. Pages documents Access support for `pages.dev` and preview deployments. Keep the app’s own OTP and authorization checks enabled. Zone WAF/rate-limit rules must not be assumed to apply to `pages.dev`; application-level D1 email/IP/global OTP limits remain required. The Pages Free-plan zone rate-limit allowance is one rule, but the hostname must be on a customer-controlled zone for zone rules to be useful. Cloudflare plan details can change; verify current account availability before launch.
+For staging, enable the Pages **Access policy** and secure both the primary `sitaphysio-stage.pages.dev` hostname and preview deployment hostnames. Pages documents Access support for `pages.dev` and preview deployments. Keep the app’s own OTP and authorization checks enabled. Zone WAF/rate-limit rules must not be assumed to apply to `pages.dev`; application-level D1 email/IP/global OTP limits remain required. The Pages Free-plan zone rate-limit allowance is one rule, but the hostname must be on a customer-controlled zone for zone rules to be useful. Cloudflare plan details can change; verify current account availability before launch.
 
 ### Staging-only Google setup (manual)
 
@@ -240,15 +240,15 @@ Do not reuse the production Sheet, service account key, Apps Script project/depl
 4. Create a dedicated staging Google Cloud project, enable the Google Sheets API, and create a service account. Create its private key securely, then share only this staging Sheet with that service-account email as Editor. Store the private key outside source control.
 5. Create a separate staging Apps Script project. Add `CLINIC_SHARED_SECRET` under **Project Settings → Script Properties**. Generate a unique random secret of at least 32 bytes using a password manager; do not place it in script source or logs.
 6. Paste the complete `doPost` implementation below into the staging script and save it. Deploy as a **Web app**, execute as the staging script owner, and allow access to **Anyone** so Cloudflare can make the unauthenticated HTTPS POST. The shared-secret check is mandatory because the endpoint is public. If Workspace policy disallows anonymous Web App access, stop and resolve the policy before testing; do not substitute the production endpoint.
-7. Copy the resulting HTTPS `/macros/s/.../exec` URL into `GOOGLE_APPS_SCRIPT_URL` in `wrangler.staging.jsonc`; set the staging spreadsheet ID as `GOOGLE_SHEET_ID`. Do not copy either production value.
-8. Configure `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`, `CLINIC_SHARED_SECRET`, `OTP_SECRET`, and `SESSION_SECRET` as encrypted secrets on Pages project `sitaphysio-staging`. Use the same shared-secret value as the staging Apps Script property; make OTP and session secrets independently random and distinct. Wrangler prompts for secret values:
+7. Copy the resulting HTTPS `/macros/s/.../exec` URL into `GOOGLE_APPS_SCRIPT_URL` in the staging branch's `wrangler.jsonc`; set the staging spreadsheet ID as `GOOGLE_SHEET_ID`. Do not copy either production value.
+8. Configure `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`, `CLINIC_SHARED_SECRET`, `OTP_SECRET`, and `SESSION_SECRET` as encrypted secrets on Pages project `sitaphysio-stage`. Use the same shared-secret value as the staging Apps Script property; make OTP and session secrets independently random and distinct. Wrangler prompts for secret values:
 
    ```powershell
-   npx wrangler pages secret put GOOGLE_SERVICE_ACCOUNT_EMAIL --project-name sitaphysio-staging
-   npx wrangler pages secret put GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY --project-name sitaphysio-staging
-   npx wrangler pages secret put CLINIC_SHARED_SECRET --project-name sitaphysio-staging
-   npx wrangler pages secret put OTP_SECRET --project-name sitaphysio-staging
-   npx wrangler pages secret put SESSION_SECRET --project-name sitaphysio-staging
+   npx wrangler pages secret put GOOGLE_SERVICE_ACCOUNT_EMAIL --project-name sitaphysio-stage
+   npx wrangler pages secret put GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY --project-name sitaphysio-stage
+   npx wrangler pages secret put CLINIC_SHARED_SECRET --project-name sitaphysio-stage
+   npx wrangler pages secret put OTP_SECRET --project-name sitaphysio-stage
+   npx wrangler pages secret put SESSION_SECRET --project-name sitaphysio-stage
    ```
 
 Complete Apps Script source:

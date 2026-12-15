@@ -1,0 +1,19 @@
+﻿
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sitaphysio",
+  "compatibility_date": "2026-12-14",
+  "pages_build_output_dir": "./dist",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sita-clinic-auth",
+      "database_id": "a1e5a9b9-9007-449e-a6b6-6d85268f9da8",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "GOOGLE_APPS_SCRIPT_URL": "https://script.google.com/macros/s/AKfycbwaa3GypXQgPm2B6GR6XwTgHO64qTQOt4DT5wgMy_jZJUHZ2jwEyfTFxH5cTwNmcPLa/exec",
+    "GOOGLE_SHEET_ID": "1N-v-hDax6EgCDi_3XkV-DAglWEm8AM56qac2owElsJ0"
+  }
+}

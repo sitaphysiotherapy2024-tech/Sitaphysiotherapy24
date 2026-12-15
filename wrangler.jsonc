@@ -1,18 +1,18 @@
 {
-	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "sitaphysio",
-	"compatibility_date": "2026-12-14",
-	"pages_build_output_dir": "./dist",
-	"d1_databases": [
-		{
-			"binding": "DB",
-			"database_name": "sita-clinic-auth",
-			"database_id": "a1e5a9b9-9007-449e-a6b6-6d85268f9da8",
-			"migrations_dir": "migrations"
-		}
-	],
-	"vars": {
-		"GOOGLE_APPS_SCRIPT_URL": "https://script.google.com/macros/s/AKfycbwaa3GypXQgPm2B6GR6XwTgHO64qTQOt4DT5wgMy_jZJUHZ2jwEyfTFxH5cTwNmcPLa/exec",
-		"GOOGLE_SHEET_ID": "1N-v-hDax6EgCDi_3XkV-DAglWEm8AM56qac2owElsJ0"
-	}
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sitaphysio-stage",
+  "compatibility_date": "2026-12-14",
+  "pages_build_output_dir": "./dist",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sita-clinic-staging-db",
+      "database_id": "07d6450f-5896-4373-83b7-92bb106df0f6",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "GOOGLE_SHEET_ID": "1pYTfQ55t_1_EIbegjS389G7pwoQssJ1VnPSZ7ALfdpM",
+    "GOOGLE_APPS_SCRIPT_URL": "https://script.google.com/macros/s/AKfycbwXzyPcw7g4AF4Lj3Agsxw33Q3dhAfb3Lx1rTX67xkzs8Nla5wWLZgv-r-6ws0sqdeHCg/exec"
+  }
 }

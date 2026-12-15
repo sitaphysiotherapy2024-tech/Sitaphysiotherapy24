@@ -7,9 +7,7 @@
     "validate:staging": "node scripts/validate-staging-config.js",
     "build:staging": "npm run build && npm run validate:staging",
     "pages:dev": "npx wrangler pages dev",
-    "pages:dev:staging": "npx wrangler pages dev --config wrangler.staging.jsonc --env-file .dev.vars.staging",
-    "deploy:pages": "npm run build && npx wrangler pages deploy dist --project-name sitaphysio",
-    "deploy:staging": "npm run build:staging && npx wrangler pages deploy dist --project-name sitaphysio-staging --branch staging --config wrangler.staging.jsonc",
+    "pages:dev:staging": "npx wrangler pages dev --env-file .dev.vars.staging",
     "test": "node --test"
   },
   "devDependencies": {
