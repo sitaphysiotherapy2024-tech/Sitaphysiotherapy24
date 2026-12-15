@@ -505,6 +505,13 @@ details.treatment-group .checks {
 .pubsubmenu a { display: block; padding: 9px 10px; border-radius: 7px; white-space: nowrap; }
 .pubsubmenu a:hover { background: #f1f7f3; }
 .pubdrop:hover .pubsubmenu, .pubdrop:focus-within .pubsubmenu { display: block; }
+.therapy-card { padding: 0; overflow: hidden; }
+.therapy-photo { height: 190px; background-image: url('../images/treatment-types.png'); background-repeat: no-repeat; background-size: 200% 200%; }
+.electro-photo { background-position: left top; }
+.manual-photo { background-position: right top; }
+.exercise-photo { background-position: left bottom; }
+.other-photo { background-position: right bottom; }
+.therapy-copy { padding: 20px; }
 .publinks a,
 .public a {
   color: inherit;
@@ -824,10 +831,16 @@ details.treatment-group .checks {
 }
 @media (max-width: 760px) {
   .publinks {
-    gap: 8px;
+    gap: 6px 10px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    max-width: 68%;
   }
-  .publinks > a:not(.pubbtn) {
-    display: none;
+  .publinks a { font-size: 11px; }
+  .publinks .lang { padding: 6px 8px; }
+  .publinks .pubbtn { padding: 7px 9px; font-size: 11px; }
+  .pubsubmenu { z-index: 30; }
+  .therapy-photo { height: 210px;
   }
   .hero {
     padding: 44px 15px;
