@@ -512,6 +512,23 @@ details.treatment-group .checks {
 .exercise-photo { background-position: left bottom; }
 .other-photo { background-position: right bottom; }
 .therapy-copy { padding: 20px; }
+.treatment-subhead { margin: 30px 0 14px; color: #173f38; }
+.electrotherapy-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.modality-card { overflow: hidden; border: 1px solid #e4ebe5; border-radius: 14px; background: #fff; box-shadow: 0 8px 24px #193d350d; }
+.modality-photo { aspect-ratio: 1; background-image: url('../images/electrotherapy-types.png'); background-repeat: no-repeat; background-size: 300% 400%; }
+.modality-card h4 { margin: 0; padding: 11px 13px; font-size: 15px; }
+.modality-1 { background-position: 0 0; }
+.modality-2 { background-position: 50% 0; }
+.modality-3 { background-position: 100% 0; }
+.modality-4 { background-position: 0 33.333%; }
+.modality-5 { background-position: 50% 33.333%; }
+.modality-6 { background-position: 100% 33.333%; }
+.modality-7 { background-position: 0 66.667%; }
+.modality-8 { background-position: 50% 66.667%; }
+.modality-9 { background-position: 100% 66.667%; }
+.modality-10 { background-position: 0 100%; }
+.modality-11 { background-position: 50% 100%; }
+.modality-12 { background-position: 100% 100%; }
 .publinks a,
 .public a {
   color: inherit;
@@ -861,6 +878,7 @@ details.treatment-group .checks {
   .offer-grid {
     grid-template-columns: 1fr;
   }
+  .electrotherapy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .offer-form {
     grid-template-columns: 1fr;
   }
