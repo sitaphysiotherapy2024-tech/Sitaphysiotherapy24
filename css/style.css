@@ -678,14 +678,12 @@ details.treatment-group .checks {
   line-height: 1.7;
 }
 .service-grid,
-.offer-grid,
 .about-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 15px;
 }
 .service-card,
-.offer-card,
 .about-card {
   background: white;
   border: 1px solid #e4ebe5;
@@ -696,66 +694,27 @@ details.treatment-group .checks {
 .service-icon {
   font-size: 26px;
 }
-.service-card h3,
-.offer-card h3 {
+.service-card h3 {
   margin: 12px 0 7px;
 }
 .service-card p,
-.offer-card p,
 .about-card p {
   color: #64756d;
   line-height: 1.65;
   font-size: 14px;
 }
-.offer-area,
 .contact-area {
   background: #f1f4ed;
-}
-.offer-card.featured {
-  border: 2px solid #197a66;
-}
-.tag {
-  display: inline-block;
-  padding: 5px 10px;
-  border-radius: 99px;
-  background: #e8f3ec;
-  color: #176453;
-  font-size: 11px;
-  font-weight: 800;
-}
-.price {
-  font-size: 27px;
-  font-weight: 800;
-  margin: 12px 0 5px;
-  color: #154c40;
-}
-.price small {
-  font-size: 12px;
-  font-weight: 500;
-  color: #6d7b73;
 }
 .fineprint {
   font-size: 12px !important;
 }
-.offer-form {
-  display: grid;
-  grid-template-columns: 1fr 1fr auto;
-  gap: 12px;
-  align-items: end;
-  background: white;
-  border: 1px solid #e3eae4;
-  border-radius: 17px;
-  padding: 17px;
-  margin-top: 18px;
-}
-.offer-form label,
 .enquiry label {
   display: block;
   font-size: 12px;
   font-weight: 700;
   margin-bottom: 6px;
 }
-.offer-form select,
 .enquiry input,
 .enquiry select,
 .enquiry textarea {
@@ -766,13 +725,6 @@ details.treatment-group .checks {
   background: white;
   color: #123b36;
   font: inherit;
-}
-.offer-result {
-  grid-column: 1/-1;
-  padding: 13px;
-  border-radius: 12px;
-  background: #eaf3ec;
-  line-height: 1.6;
 }
 .about-grid {
   grid-template-columns: 1.1fr 0.9fr;
@@ -831,20 +783,6 @@ details.treatment-group .checks {
   padding: 23px 20px;
   font-size: 13px;
 }
-.float-offer {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 25;
-  background: #164e42;
-  color: white !important;
-  border-radius: 15px;
-  padding: 13px 16px;
-  box-shadow: 0 10px 28px #102e2840;
-  font-size: 13px;
-  font-weight: 700;
-  text-decoration: none;
-}
 .staff-gate {
   max-width: 540px;
   margin: 55px auto;
@@ -894,14 +832,10 @@ details.treatment-group .checks {
   .pubsection {
     padding: 48px 15px;
   }
-  .service-grid,
-  .offer-grid {
+  .service-grid {
     grid-template-columns: 1fr;
   }
   .electrotherapy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .offer-form {
-    grid-template-columns: 1fr;
-  }
   .pubnav {
     padding: 10px 12px;
   }
