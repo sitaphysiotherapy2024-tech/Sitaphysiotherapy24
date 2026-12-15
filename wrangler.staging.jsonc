@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sitaphysio-staging",
+  "compatibility_date": "2026-12-14",
+  "pages_build_output_dir": "./dist",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sita-clinic-staging-db",
+      "database_id": "07d6450f-5896-4373-83b7-92bb106df0f6",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "GOOGLE_SHEET_ID": "1pYTfQ55t_1_EIbegjS389G7pwoQssJ1VnPSZ7ALfdpM",
+    "GOOGLE_APPS_SCRIPT_URL": "https://script.google.com/macros/s/AKfycbwXzyPcw7g4AF4Lj3Agsxw33Q3dhAfb3Lx1rTX67xkzs8Nla5wWLZgv-r-6ws0sqdeHCg/exec"
+  }
+}

@@ -16,11 +16,12 @@ const OTP = "123456";
 const email = "staff@example.com";
 const envFor = (DB) => ({ DB, OTP_SECRET: "test-otp-secret", SESSION_SECRET: "test-session-secret", GOOGLE_APPS_SCRIPT_URL: "https://script.google.com/macros/s/test-deployment/exec", CLINIC_SHARED_SECRET: "test-shared-secret" });
 const userFor = (role = "staff", address = email) => ({ userId: "SIT001", email: address, fullName: "Clinic Staff", role, status: "active", createdDate: "2026-01-01" });
-const post = (path, body) => new Request(`https://clinic.example${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const post = (path, body, ip = "203.0.113.10") => new Request(`https://clinic.example${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://clinic.example", "CF-Connecting-IP": ip }, body: JSON.stringify(body) });
 async function issueCode(DB, role = "staff", dependencies = {}) {
   const context = { request: post("/api/auth/request", { email }), env: envFor(DB) };
   const response = await requestOtp(context, {
     now: NOW,
+    minimumResponseMs: 0,
     generateOtp: () => OTP,
     findSheetUser: async () => userFor(role),
     sendOtpEmail: async () => true,
@@ -107,16 +108,16 @@ test("active admin, doctor, and staff can request and verify an OTP", async () =
 test("unknown addresses, Sheets failures, and Apps Script delivery failures have the same public request response", async () => {
   const unknownDb = new FakeD1();
   const unknown = await requestOtp({ request: post("/api/auth/request", { email }), env: envFor(unknownDb) }, {
-    now: NOW, findSheetUser: async () => null, generateOtp: () => OTP, sendOtpEmail: async () => assert.fail("must not send"),
+    now: NOW, minimumResponseMs: 0, findSheetUser: async () => null, generateOtp: () => OTP, sendOtpEmail: async () => assert.fail("must not send"),
   });
 
   const sheetFailure = await requestOtp({ request: post("/api/auth/request", { email }), env: envFor(new FakeD1()) }, {
-    now: NOW, findSheetUser: async () => { throw new Error("Sheets unavailable"); }, generateOtp: () => OTP, sendOtpEmail: async () => true,
+    now: NOW, minimumResponseMs: 0, findSheetUser: async () => { throw new Error("Sheets unavailable"); }, generateOtp: () => OTP, sendOtpEmail: async () => true,
   });
 
   const failedDb = new FakeD1();
   const mailFailure = await requestOtp({ request: post("/api/auth/request", { email }), env: envFor(failedDb) }, {
-    now: NOW, findSheetUser: async () => userFor(), generateOtp: () => OTP, sendOtpEmail: async () => { throw new Error("Apps Script unavailable"); },
+    now: NOW, minimumResponseMs: 0, findSheetUser: async () => userFor(), generateOtp: () => OTP, sendOtpEmail: async () => { throw new Error("Apps Script unavailable"); },
   });
 
   for (const response of [unknown, sheetFailure, mailFailure]) {
@@ -133,10 +134,54 @@ test("OTP request throttling is atomic and occurs before the Sheets lookup", asy
   const invoke = (now) => requestOtp({ request: post("/api/auth/request", { email }), env: envFor(DB) }, { ...dependencies, now });
   await Promise.all([invoke(NOW), invoke(NOW)]);
   assert.equal(lookups, 1);
-  assert.equal(DB.requestLimits.get(email), NOW);
+  assert.equal(DB.emailRequestLimits.size, 1);
+  assert.equal(DB.authRequestLimits.get("global:global").count, 2, "both incoming requests consume the global/IP abuse budget even though only one reaches Sheets");
+  assert.equal([...DB.authRequestLimits.values()].find((row) => row.windowStart === Math.floor(NOW / 60) * 60).count, 2);
 
   await invoke(NOW + 60);
   assert.equal(lookups, 2);
+});
+
+test("per-IP and global OTP limits are atomic and stop Sheets lookups", async () => {
+  const perIpDb = new FakeD1();
+  let lookups = 0;
+  const invoke = (emailValue, ip, index) => requestOtp({
+    request: post("/api/auth/request", { email: emailValue }, ip), env: envFor(perIpDb),
+  }, { now: NOW + index, minimumResponseMs: 0, findSheetUser: async () => { lookups++; return userFor(); }, sendOtpEmail: async () => true, generateOtp: () => OTP });
+  for (let index = 0; index < 6; index++) await invoke(`person${index}@example.test`, "203.0.113.11", index);
+  assert.equal(lookups, 5);
+  const ipCounter = [...perIpDb.authRequestLimits.entries()].find(([key]) => key.startsWith("ip:"))[1];
+  assert.equal(ipCounter.count, 5);
+
+  const globalDb = new FakeD1();
+  lookups = 0;
+  const globalInvoke = (index) => requestOtp({
+    request: post("/api/auth/request", { email: `global${index}@example.test` }, `198.51.100.${index + 1}`), env: envFor(globalDb),
+  }, { now: NOW + index, minimumResponseMs: 0, findSheetUser: async () => { lookups++; return userFor(); }, sendOtpEmail: async () => true, generateOtp: () => OTP });
+  for (let index = 0; index < 11; index++) await globalInvoke(index);
+  assert.equal(lookups, 10);
+  assert.equal(globalDb.authRequestLimits.get("global:global").count, 10);
+});
+
+test("registered, unregistered, inactive, and delivery-failure responses use the same minimum timing", async () => {
+  const responseTimes = [];
+  for (const scenario of ["active", "unknown", "inactive", "delivery-failure"]) {
+    let elapsed = 0;
+    const DB = new FakeD1();
+    const result = await requestOtp({ request: post("/api/auth/request", { email: `${scenario}@example.test` }), env: envFor(DB) }, {
+      now: NOW,
+      minimumResponseMs: 600,
+      monotonicNow: () => elapsed,
+      sleep: async (value) => { elapsed += value; },
+      findSheetUser: async () => scenario === "unknown" ? null : scenario === "inactive" ? { ...userFor(), status: "inactive" } : userFor(),
+      sendOtpEmail: async () => { if (scenario === "delivery-failure") throw new Error("not delivered"); },
+      generateOtp: () => OTP,
+    });
+    responseTimes.push(elapsed);
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { ok: true, message: "If this address is registered and active, a sign-in code may arrive shortly. You can try again after one minute." });
+  }
+  assert.deepEqual(responseTimes, [600, 600, 600, 600]);
 });
 
 test("failed OTP attempts expire the challenge after five tries", async () => {
@@ -245,16 +290,21 @@ test("cache synchronization tolerates brief Sheets outages and fails closed afte
 });
 
 test("staff administration is enforced by backend role checks", async () => {
-  const response = await listStaff({ data: { staff: { email, role: "doctor" } }, env: envFor(new FakeD1()) });
+  const DB = new FakeD1();
+  DB.staff.set(email, { email, full_name: "Clinic Staff", role: "doctor", active: 1, last_synced_at: NOW });
+  DB.memberships.set(email, { email, clinic_id: "clinic-a", role: "doctor", active: 1 });
+  const response = await listStaff({ data: { staff: { email, role: "doctor" } }, env: envFor(DB) });
   assert.equal(response.status, 403);
-  assert.deepEqual(await response.json(), { error: "Administrator access is required." });
+  assert.equal((await response.json()).error, "You do not have permission to perform this action.");
 });
 
 test("admin can add a staff member and deactivate them", async () => {
   const DB = new FakeD1();
+  DB.staff.set("admin@example.com", { email: "admin@example.com", full_name: "Admin", role: "admin", active: 1, last_synced_at: NOW });
+  DB.memberships.set("admin@example.com", { email: "admin@example.com", clinic_id: "clinic-a", role: "admin", active: 1 });
   const directory = [];
   const adminContext = (path, body) => ({
-    request: new Request(`https://clinic.example${path}`, { method: body ? "POST" : "DELETE", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }),
+    request: new Request(`https://clinic.example${path}`, { method: body ? "POST" : "DELETE", headers: body ? { "Content-Type": "application/json", Origin: "https://clinic.example" } : { Origin: "https://clinic.example" }, body: body ? JSON.stringify(body) : undefined }),
     env: envFor(DB),
     data: { staff: { email: "admin@example.com", role: "admin" } },
   });
@@ -273,13 +323,19 @@ test("admin can add a staff member and deactivate them", async () => {
   const addResponse = await addStaff(adminContext("/api/staff", { email: "new@example.com", fullName: "New Clinician", role: "doctor", mobile: "9876543210" }), dependencies);
   assert.equal(addResponse.status, 201);
   assert.equal(DB.staff.get("new@example.com").role, "doctor");
+  assert.equal(DB.memberships.has("new@example.com"), false, "registration must not grant clinic membership");
   DB.sessions.set("new-session", { token_hash: "new-session", email: "new@example.com", expires_at: NOW + 500 });
 
   const deleteResponse = await deactivateStaff(adminContext("/api/staff?email=new%40example.com"), dependencies);
   assert.equal(deleteResponse.status, 200);
   assert.equal(directory[0].status, "inactive");
   assert.equal(DB.staff.get("new@example.com").active, 0);
+  assert.equal(DB.overrides.get("new@example.com").forced_inactive, 1);
   assert.equal(DB.sessions.size, 0);
+  const staleSync = await syncStaffCache(envFor(DB), "new@example.com", userFor("doctor", "new@example.com"), NOW + 1);
+  assert.equal(staleSync.active, false);
+  assert.equal(DB.staff.get("new@example.com").active, 0);
+  assert.ok(DB.staffAudit.some((entry) => entry.action === "deactivation_requested"));
 });
 
 test("staff deactivation removes its D1 sessions and marks the cache inactive", async () => {

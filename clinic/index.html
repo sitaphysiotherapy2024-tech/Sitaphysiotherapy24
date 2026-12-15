@@ -17,14 +17,10 @@
         </div>
       </div>
       <div class="top-actions"><button class="btn light staff-exit" id="staffLogoutBtn" type="button">Sign out</button><button
-          class="btn light" id="exportBtn">Export Excel workbook</button><button
-          class="btn light" id="backupBtn">Backup data</button><button class="btn light" id="restoreBtn">Restore
-          backup</button><input id="restoreFile" type="file" accept="application/json" class="hidden"></div>
+          class="btn light hidden" id="exportBtn" type="button">Export legacy browser data (migration only)</button></div>
     </header>
     <main class="wrap">
-      <div class="notice">Records are saved on this device in this browser. Export the Excel workbook regularly and keep
-        a backup. A standalone browser page cannot silently write into a file on your computer; export an updated
-        workbook whenever needed.</div>
+      <div class="notice">Patient and therapy records are loaded from the clinic's secure server. Existing browser records are left untouched. Administrators can export the old browser data for migration review.</div>
       <nav class="tabs"><button class="tab active" data-view="patientFormView">Add Patients</button><button class="tab"
           data-view="patientsView">Patients</button><button class="tab" data-view="doctorView">Doctor</button><button
           class="tab" data-view="visitsView">Attendance</button><button class="tab"
@@ -36,7 +32,7 @@
         <div class="statrow" id="stats"></div>
         <div class="card">
           <h2>Clinic performance</h2>
-          <p class="fine">Completed visit count and fees by month</p>
+            <p class="fine">Completed session count and visit charges by month. Charges are not payments received.</p>
           <div id="performanceChart" style="overflow:auto"></div>
         </div>
         <div class="grid">
@@ -85,6 +81,7 @@
               <tbody id="patientRows"></tbody>
             </table>
           </div>
+          <div class="buttons" style="justify-content:flex-end"><button class="btn" id="patientsPrevious" type="button">Previous</button><span class="fine" id="patientsPageInfo"></span><button class="btn" id="patientsNext" type="button">Next</button></div>
         </div>
       </section>
       <section id="patientFormView" class="view active">
@@ -97,8 +94,8 @@
                     inputmode="tel" autocomplete="tel" required placeholder="Enter mobile number first"></div>
                 <div class="field"><label for="pName">Patient name *</label><input id="pName" required
                     autocomplete="name"></div>
-                <div class="field"><label for="pId">Patient ID (generated from mobile)</label><input id="pId" readonly>
-                  <div class="fine">Format: SPC-&lt;mobile number&gt;</div>
+                <div class="field"><label for="pId">Patient ID (server generated)</label><input id="pId" readonly>
+                  <div class="fine">A unique ID is assigned securely when the patient is saved.</div>
                 </div>
                 <div class="field"><label for="pAge">Age</label><input id="pAge" type="number" min="0" max="130"></div>
                 <div class="field"><label for="pGender">Gender</label><select id="pGender">
@@ -111,10 +108,6 @@
                 <div class="field"><label for="pStart">Starting date</label><input id="pStart" type="date"></div>
                 <div class="field full"><label for="pAddress">Address</label><textarea id="pAddress"
                     autocomplete="street-address"></textarea></div>
-                <div class="field full"><label for="pDiagnosis">Diagnosis</label><textarea id="pDiagnosis"></textarea>
-                </div>
-                <div class="field full"><label for="pAssessment">Assessment</label><textarea
-                    id="pAssessment"></textarea></div>
               </div>
             </div>
             <div class="buttons"><button class="btn primary" type="submit">Save patient</button><button class="btn"
@@ -148,8 +141,15 @@
               <div class="field full"><label for="doctorNotes">Doctor comments</label><textarea id="doctorNotes"
                   placeholder="Enter treatment details, progress, or clinical comments…"
                   style="min-height:130px"></textarea></div>
+              <div class="field full"><label for="doctorComplaint">Chief complaint</label><textarea id="doctorComplaint"></textarea></div>
+              <div class="field full"><label for="doctorHistory">Medical history</label><textarea id="doctorHistory"></textarea></div>
+              <div class="field full"><label for="doctorDiagnosis">Diagnosis</label><textarea id="doctorDiagnosis"></textarea></div>
+              <div class="field full"><label for="doctorAssessment">Assessment</label><textarea id="doctorAssessment"></textarea></div>
             </div>
             <div class="buttons"><button class="btn primary" type="submit">Save doctor details</button></div>
+            <div id="doctorPlanHistory" class="fine" style="margin-top:14px"></div>
+            <div id="doctorAssessmentHistory" class="fine" style="margin-top:14px"></div>
+            <button class="btn hidden" id="olderAssessmentBtn" type="button">Load older assessments</button>
           </form>
         </div>
       </section>
@@ -161,7 +161,7 @@
               <div id="detailMeta" class="fine"></div>
             </div>
             <div class="buttons" style="margin:0"><button class="btn primary" id="detailAddAttendance">＋ Add
-                attendance</button><button class="btn" id="detailInvoice">Invoice</button></div>
+                attendance</button><button class="btn hidden" id="detailInvoice">Visit statement</button></div>
           </div>
           <div class="statrow" id="detailStats" style="margin-top:16px"></div>
           <div class="table-wrap">
@@ -179,6 +179,7 @@
               <tbody id="detailAttendance"></tbody>
             </table>
           </div>
+          <div class="buttons" style="justify-content:flex-end"><button class="btn" id="detailPrevious" type="button">Previous</button><span class="fine" id="detailPageInfo"></span><button class="btn" id="detailNext" type="button">Next</button></div>
         </div>
       </section>
       <section id="visitsView" class="view">
@@ -192,11 +193,15 @@
                   <option value="">Choose patient</option>
                 </select></div>
               <div class="field"><label for="vDate">Date *</label><input id="vDate" type="date" required></div>
+              <div class="field"><label for="vSetting">Setting *</label><select id="vSetting" required><option value="">Choose setting</option><option value="Inclinic">In clinic</option><option value="HomeVisit">Home visit</option></select></div>
               <div class="field"><label for="vStatus">Attendance *</label><select id="vStatus" required>
                   <option value="">Choose status</option>
                   <option value="Completed">Present</option>
                   <option value="Absent">Absent</option>
+                  <option value="Cancelled">Cancelled</option>
                 </select></div>
+              <div class="field" id="vFeeField"><label for="vFee">Visit charge (₹)</label><input id="vFee" type="number" min="0" step="0.01" inputmode="decimal"></div>
+              <div class="field full hidden" id="vClinicalFields"><label for="vTreatments">Treatments actually provided (comma separated)</label><input id="vTreatments"><label for="vComment">Session comments</label><textarea id="vComment"></textarea></div>
             </div>
             <div class="buttons"><button class="btn primary" type="submit">Save attendance</button></div>
           </form>
@@ -227,6 +232,7 @@
               <tbody id="visitRows"></tbody>
             </table>
           </div>
+          <div class="buttons" style="justify-content:flex-end"><button class="btn" id="visitsPrevious" type="button">Previous</button><span class="fine" id="visitsPageInfo"></span><button class="btn" id="visitsNext" type="button">Next</button></div>
           <div id="visitTotals" class="fine" style="padding-top:12px"></div>
         </div>
       </section>
@@ -274,8 +280,7 @@
       <section id="adminView" class="view">
         <div class="card">
           <h2>Administrator · patient records</h2>
-          <p class="fine">Remove a patient record and all linked visit, attendance, and fee entries. This action cannot
-            be undone unless you have a backup.</p>
+          <p class="fine">Archive a patient to remove them from active lists. Clinical and attendance history is retained.</p>
           <div class="table-wrap">
             <table>
               <thead>
@@ -294,6 +299,7 @@
         </div>
         <div class="card">
           <h2>Manage staff access</h2>
+          <p>Registering a staff member does not grant patient-record access. Use the clinic access control below to grant membership explicitly. Role or status changes revoke existing sessions and require clinic access to be reviewed again.</p>
           <p class="fine">Register a doctor or clinic staff member by email. Only active registered emails can open this workspace after email-code verification. Removing access deactivates the account.</p>
           <form id="staffRegisterForm">
             <div class="fields">
@@ -319,16 +325,15 @@
                 value="Sita Physiotherapy Clinic"></div>
           </div>
           <div class="buttons"><button class="btn primary" id="printInvoice" type="button">Print / Save as
-              PDF</button><button class="btn" id="shareInvoice" type="button">Share invoice</button></div>
+              PDF</button><button class="btn" id="shareInvoice" type="button">Share visit statement</button></div>
         </div>
         <div class="card invoice-page" id="invoiceContent">
           <div class="empty">Choose a patient to generate their invoice.</div>
         </div>
       </section>
     </main>
-    <footer>Patient records are stored locally in your browser. Use “Export Excel workbook” to save patient and visit
-      sheets that open in Microsoft Excel.</footer>
+    <footer>Clinical records are stored in the clinic database. Visit charges shown in statements are not a record of payments received.</footer>
     <div id="toast" class="toast hidden" role="status"></div>
-  <script src="./clinic.js" defer></script>
+  <script type="module" src="./clinic.js"></script>
 </body>
 </html>

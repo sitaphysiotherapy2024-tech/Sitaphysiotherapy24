@@ -1,979 +1,759 @@
-try { localStorage.removeItem("sitaClinicStaffPasscodeV1"); } catch {}
+import { clinicApi, ClinicApiError, minorToRupees, rupeesToMinor } from "./clinic-api.js";
+
 (() => {
   "use strict";
-  const KEY = "sitaPhysioClinic.v1";
-  let db = { patients: [], visits: [] };
-  const $ = (id) => document.getElementById(id),
-    esc = (s) =>
-      String(s ?? "").replace(
-        /[&<>"']/g,
-        (c) =>
-          ({
-            "&": "&amp;",
-            "<": "&lt;",
-            ">": "&gt;",
-            '"': "&quot;",
-            "'": "&#39;",
-          })[c],
-      ),
-    money = (n) =>
-      "₹" +
-      Number(n || 0).toLocaleString("en-IN", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }),
-    today = () => {
-      const d = new Date(),
-        pad = (n) => String(n).padStart(2, "0");
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    };
-  function load() {
-    try {
-      const d = JSON.parse(localStorage.getItem(KEY) || "{}");
-      db = {
-        patients: Array.isArray(d.patients) ? d.patients : [],
-        visits: Array.isArray(d.visits) ? d.visits : [],
-      };
-    } catch {
-      db = { patients: [], visits: [] };
-    }
-  }
-  function save() {
-    localStorage.setItem(KEY, JSON.stringify(db));
-    render();
-  }
-  function toast(s) {
-    const t = $("toast");
-    t.textContent = s;
-    t.classList.remove("hidden");
-    setTimeout(() => t.classList.add("hidden"), 2600);
-  }
-  function switchView(id) {
-    document
-      .querySelectorAll(".view")
-      .forEach((v) => v.classList.toggle("active", v.id === id));
-    document
-      .querySelectorAll(".tab")
-      .forEach((t) => t.classList.toggle("active", t.dataset.view === id));
-    if (id === "invoiceView") renderInvoice();
-  }
-  document.querySelectorAll(".tab").forEach(
-    (b) =>
-      (b.onclick = () => {
-        if (b.dataset.view === "patientFormView" && !$("editId").value)
-          resetForm();
-        switchView(b.dataset.view);
-      }),
-  );
-  function initials(p) {
-    return p.name || "Patient";
-  }
-  function feesFor(id, mode) {
-    return db.visits.filter(
-      (v) => v.patientId === id && (!mode || v.mode === mode),
-    );
-  }
-  function attendanceLabel(v) {
-    return (v.status || "Completed") === "Completed" ? "Present" : "Absent";
-  }
-  function weekKey(date) {
-    const d = new Date(date + "T12:00:00");
-    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-  }
-  function renderStats() {
-    const done = db.visits.filter(
-        (v) => (v.status || "Completed") === "Completed",
-      ),
-      income = done.reduce((a, v) => a + Number(v.fee || 0), 0);
-    $("stats").innerHTML =
-      `<div class="stat"><b>${db.patients.length}</b><span>Total patients</span></div><div class="stat"><b>${money(income)}</b><span>Total money earned</span></div><div class="stat"><b>${done.length}</b><span>Completed treatment days</span></div>`;
-    renderDashboard();
-  }
-  function renderDashboard() {
-    const done = db.visits.filter(
-        (v) => (v.status || "Completed") === "Completed",
-      ),
-      months = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(1);
-      d.setMonth(d.getMonth() - i);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      months.push({
-        key,
-        label: d.toLocaleDateString("en-IN", { month: "short" }),
-        visits: done.filter((v) => String(v.date).slice(0, 7) === key),
-      });
-    }
-    const max = Math.max(1, ...months.map((m) => m.visits.length));
-    $("performanceChart").innerHTML =
-      `<div style="display:flex;align-items:end;gap:12px;height:190px;min-width:360px;padding:10px">${months.map((m) => `<div style="flex:1;text-align:center"><div class="fine">${m.visits.length} · ${money(m.visits.reduce((s, v) => s + Number(v.fee || 0), 0))}</div><div style="height:${Math.max(5, (m.visits.length / max) * 130)}px;background:var(--teal);border-radius:7px 7px 2px 2px;margin:6px 10px"></div><strong>${m.label}</strong></div>`).join("")}</div>`;
-    const recent = [...db.visits]
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .slice(0, 6);
-    $("recentActivity").innerHTML = recent.length
-      ? recent
-          .map((v) => {
-            const p = db.patients.find((x) => x.id === v.patientId);
-            return `<p style="border-bottom:1px solid var(--line);padding:6px 0;margin:0"><strong>${esc(p?.name || v.patientId)}</strong> · ${esc(v.date)}<br><span class="fine">${esc(v.mode === "HomeVisit" ? "Home visit" : "In clinic")} · ${attendanceLabel(v)} · ${money(v.fee || 0)}</span></p>`;
-          })
-          .join("")
-      : '<p class="muted">No visit activity yet.</p>';
-    const absent = db.visits.filter((v) => v.status === "Absent").length;
-    $("completionSummary").innerHTML =
-      `<p><strong>${done.filter((v) => v.mode === "Inclinic").length}</strong> completed in clinic sessions</p><p><strong>${done.filter((v) => v.mode === "HomeVisit").length}</strong> completed home visits</p><p><strong>${absent}</strong> absences recorded</p><p><strong>${money(done.reduce((s, v) => s + Number(v.fee || 0), 0))}</strong> earned from completed visits</p>`;
-  }
-  function renderPatients() {
-    const q = $("patientSearch").value.trim().toLowerCase(),
-      mode = $("patientModeFilter").value,
-      arr = db.patients.filter((p) => {
-        const activity = db.visits.filter((v) => v.patientId === p.id),
-          modes = [
-            ...new Set([
-              ...activity.map((v) => v.mode),
-              ...(p.mode ? [p.mode] : []),
-              ...((p.clinicTreat || []).length ? ["Inclinic"] : []),
-              ...((p.homeTreat || []).length ? ["HomeVisit"] : []),
-            ]),
-          ];
-        return (
-          (!mode || modes.includes(mode)) &&
-          [p.name, p.id, p.phone].some((x) =>
-            String(x || "")
-              .toLowerCase()
-              .includes(q),
-          )
-        );
-      });
-    $("patientRows").innerHTML = arr.length
-      ? arr
-          .map((p) => {
-            const vs = feesFor(p.id),
-              done = vs.filter(
-                (v) => (v.status || "Completed") === "Completed",
-              ),
-              absent = vs.filter((v) => v.status === "Absent"),
-              modes = [
-                ...new Set([
-                  ...vs.map((v) => v.mode),
-                  ...(p.mode ? [p.mode] : []),
-                ]),
-              ],
-              currentDate =
-                vs
-                  .map((v) => v.date)
-                  .sort()
-                  .at(-1) ||
-                p.start ||
-                "—";
-            return `<tr><td><strong>${esc(p.name)}</strong></td><td><button class="btn small" data-detail="${esc(p.id)}">${esc(p.id)}</button></td><td>${esc(p.age || "—")} / ${esc(p.gender || "—")}</td><td>${esc(p.phone || "—")}</td><td>${esc(p.start || "—")}</td><td>${modes.map((m) => `<span class="pill">${esc(m === "HomeVisit" ? "Home visit" : "Inclinic")}</span>`).join("") || "—"}</td><td>${esc(currentDate)}</td><td><strong>${done.length}</strong> completed<br>${absent.length} absent</td><td>${money(done.reduce((a, v) => a + Number(v.fee || 0), 0))}</td><td><button class="btn small" data-edit="${esc(p.id)}">Edit</button> <button class="btn small" data-inv="${esc(p.id)}">Invoice</button></td></tr>`;
-          })
-          .join("")
-      : `<tr><td colspan="10" class="empty">${db.patients.length ? "No matching patients." : "No patients yet. Select Add patient to begin."}</td></tr>`;
-    $("patientRows")
-      .querySelectorAll("[data-detail]")
-      .forEach((b) => (b.onclick = () => openPatientDetail(b.dataset.detail)));
-    $("patientRows")
-      .querySelectorAll("[data-edit]")
-      .forEach((b) => (b.onclick = () => editPatient(b.dataset.edit)));
-    $("patientRows")
-      .querySelectorAll("[data-inv]")
-      .forEach(
-        (b) =>
-          (b.onclick = () => {
-            switchView("invoiceView");
-            $("invoicePatient").value = b.dataset.inv;
-            renderInvoice();
-          }),
-      );
-  }
-  function renderSelects() {
-    for (const id of ["vPatient", "invoicePatient", "doctorPatient"]) {
-      const sel = $(id),
-        old = sel.value;
-      sel.innerHTML =
-        '<option value="">Choose patient</option>' +
-        db.patients
-          .map(
-            (p) =>
-              `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.id)}</option>`,
-          )
-          .join("");
-      if (db.patients.some((p) => p.id === old)) sel.value = old;
-    }
-  }
-  function renderVisits() {
-    const q = $("visitSearch").value.trim().toLowerCase(),
-      mode = $("modeFilter").value,
-      arr = db.visits
-        .filter((v) => {
-          const p = db.patients.find((p) => p.id === v.patientId);
-          return (
-            (!q ||
-              `${p?.name || ""} ${v.patientId}`.toLowerCase().includes(q)) &&
-            (!mode || v.mode === mode)
-          );
-        })
-        .sort((a, b) => b.date.localeCompare(a.date));
-    $("visitRows").innerHTML = arr.length
-      ? arr
-          .map((v) => {
-            const p = db.patients.find((p) => p.id === v.patientId),
-              tr =
-                (v.mode === "HomeVisit" ? p?.homeTreat : p?.clinicTreat) || [];
-            return `<tr><td>${esc(v.date)}</td><td>${esc(p?.name || "Unknown patient")}</td><td>${esc(v.patientId)}</td><td>${esc(v.mode === "HomeVisit" ? "HomeVisit" : "Inclinic")}</td><td>${tr.map(esc).join(", ") || "—"}</td><td><strong>${money(v.fee)}</strong></td><td>${esc(v.comment || "—")}</td><td><button class="btn small danger" data-del="${esc(v.id)}">Delete</button></td></tr>`;
-          })
-          .join("")
-      : '<tr><td colspan="8" class="empty">No visits match this filter.</td></tr>';
-    const sums = ["Inclinic", "HomeVisit"].map((m) => {
-      const list = db.visits.filter((v) => v.mode === m);
-      return `${m === "HomeVisit" ? "Home visit" : "In clinic"}: ${list.length} days · ${money(list.reduce((s, v) => s + Number(v.fee), 0))}`;
-    });
-    $("visitTotals").textContent = sums.join("  |  ");
-    $("visitRows")
-      .querySelectorAll("[data-del]")
-      .forEach(
-        (b) =>
-          (b.onclick = () => {
-            const v = db.visits.find((v) => v.id === b.dataset.del);
-            if (
-              v &&
-              confirm(`Delete the ${v.date} visit for patient ${v.patientId}?`)
-            ) {
-              db.visits = db.visits.filter((x) => x.id !== v.id);
-              save();
-              toast("Visit deleted");
-            }
-          }),
-      );
-  }
-  function renderSettingTrackers() {
-    for (const [mode, id] of [
-      ["Inclinic", "clinicRows"],
-      ["HomeVisit", "homeRows"],
-    ]) {
-      const arr = db.visits
-        .filter((v) => v.mode === mode)
-        .sort((a, b) => a.date.localeCompare(b.date));
-      $(id).innerHTML = arr.length
-        ? arr
-            .map((v) => {
-              const p = db.patients.find((x) => x.id === v.patientId),
-                status = v.status || "Completed";
-              return `<tr><td>${esc(v.date)}</td><td>${esc(p?.name || "Unknown patient")}<br><span class="fine">From ${esc(p?.start || "—")}</span></td><td>${esc(v.patientId)}</td><td><span class="pill">${attendanceLabel(v)}</span></td><td>${money(status === "Completed" ? v.fee : 0)}</td></tr>`;
-            })
-            .join("")
-        : '<tr><td colspan="5" class="empty">No sessions recorded yet.</td></tr>';
-    }
-  }
-  let selectedPatientId = "";
-  function openPatientDetail(id) {
-    selectedPatientId = id;
-    switchView("patientDetailView");
-    renderPatientDetail();
-  }
-  function renderPatientDetail() {
-    const p = db.patients.find((x) => x.id === selectedPatientId);
-    if (!p) return;
-    const all = feesFor(p.id).sort((a, b) => b.date.localeCompare(a.date)),
-      done = all.filter((v) => (v.status || "Completed") === "Completed"),
-      absent = all.filter((v) => v.status === "Absent");
-    $("detailName").textContent = p.name;
-    $("detailMeta").textContent =
-      `ID ${p.id} · Registered ${p.start || "—"} · Clinic rate ${money(p.clinicRate || 0)} · Home rate ${money(p.homeRate || 0)}`;
-    $("detailStats").innerHTML =
-      `<div class="stat"><b>${done.filter((v) => v.mode === "Inclinic").length}</b><span>Clinic days completed</span></div><div class="stat"><b>${done.filter((v) => v.mode === "HomeVisit").length}</b><span>Home visits completed</span></div><div class="stat"><b>${absent.length}</b><span>Absent days</span></div>`;
-    $("detailAttendance").innerHTML = all.length
-      ? all
-          .map(
-            (v) =>
-              `<tr><td>${esc(v.date)}</td><td>${new Date(v.date + "T12:00:00").toLocaleDateString("en-IN", { weekday: "long" })}</td><td>${esc(v.mode === "HomeVisit" ? "Home visit" : "In clinic")}</td><td>${attendanceLabel(v)}</td><td>${money(v.fee || 0)}</td><td>${esc(v.comment || "—")}</td></tr>`,
-          )
-          .join("")
-      : `<tr><td colspan="6" class="empty">No attendance recorded since registration.</td></tr>`;
-  }
-  $("detailAddAttendance").onclick = () => {
-    switchView("visitsView");
-    $("vPatient").value = selectedPatientId;
-    $("vDate").value = today();
-    updateVisitFee();
+  const $ = (id) => document.getElementById(id);
+  const PAGE_SIZE = 25;
+  const planCache = new Map();
+  const state = {
+    role: null,
+    patients: [],
+    patientTotal: 0,
+    patientPage: 1,
+    sessions: [],
+    sessionTotal: 0,
+    sessionPage: 1,
+    dashboard: null,
+    selectedPatient: null,
+    detailSessions: [],
+    detailSummary: null,
+    detailTotal: 0,
+    detailPage: 1,
+    invoice: null,
+    activeDoctorPlan: null,
+    doctorPlans: [],
+    latestAssessment: null,
+    assessments: [],
+    assessmentTotal: 0,
+    assessmentPage: 1,
+    invoiceController: null,
+    createKey: null,
+    patientSearchTimer: 0,
+    patientSearchController: null,
+    sessionSearchTimer: 0,
+    sessionSearchController: null,
   };
-  $("detailInvoice").onclick = () => {
-    switchView("invoiceView");
-    $("invoicePatient").value = selectedPatientId;
-    renderInvoice();
-  };
-  function renderAdmin() {
-    const body = $("adminPatientRows");
-    if (!body) return;
-    body.innerHTML = db.patients.length
-      ? db.patients
-          .map((p) => {
-            const count = feesFor(p.id).length;
-            return `<tr><td>${esc(p.name)}</td><td>${esc(p.id)}</td><td>${esc(p.phone || "—")}</td><td>${esc(p.start || "—")}</td><td>${count}</td><td><button class="btn small danger" data-delete-patient="${esc(p.id)}">Remove patient</button></td></tr>`;
-          })
-          .join("")
-      : `<tr><td colspan="6" class="empty">No patient records.</td></tr>`;
-    body.querySelectorAll("[data-delete-patient]").forEach(
-      (button) =>
-        (button.onclick = () => {
-          const id = button.dataset.deletePatient,
-            p = db.patients.find((x) => x.id === id);
-          if (!p) return;
-          const records = feesFor(id).length;
-          if (
-            !confirm(
-              `Permanently remove ${p.name} (${p.id}), including ${records} attendance and fee records?`,
-            )
-          )
-            return;
-          db.patients = db.patients.filter((x) => x.id !== id);
-          db.visits = db.visits.filter((v) => v.patientId !== id);
-          if (selectedPatientId === id) selectedPatientId = "";
-          save();
-          toast("Patient and linked records removed");
-        }),
-    );
-  }
-  const doctorTreatmentCatalog = [
-    {
-      category: "Electrotherapy (Electro Modalities)",
-      items: [
-        ["TENS Therapy", "Pain relief"],
-        ["IFT (Interferential Therapy)", "Pain management"],
-        ["Ultrasound Therapy", "Soft tissue treatment"],
-        ["SWD (Short Wave Diathermy)", "Deep heating"],
-        ["MWD (Microwave Diathermy)", "Heat therapy"],
-        ["EMS (Electrical Muscle Stimulation)", "Muscle stimulation"],
-        ["NMES", "Neuromuscular stimulation"],
-        ["Russian Stimulation", "Muscle strengthening"],
-        ["Laser Therapy", "Pain and tissue management"],
-        ["Infrared Therapy", "Superficial heat"],
-        ["Cryotherapy", "Cold therapy"],
-      ],
-    },
-    {
-      category: "Manual Therapy",
-      items: [
-        ["Joint Mobilization"],
-        ["Joint Manipulation"],
-        ["Soft Tissue Mobilization"],
-        ["Deep Tissue Massage"],
-        ["Myofascial Release"],
-        ["Trigger Point Release"],
-        ["Muscle Energy Technique (MET)"],
-        ["Manual Traction"],
-        ["Cervical Mobilization"],
-        ["Lumbar Mobilization"],
-        ["Lymphatic Drainage"],
-        ["Passive Range of Motion (PROM)"],
-      ],
-    },
-    {
-      category: "Exercise Therapy",
-      items: [
-        ["Active Range of Motion (AROM)"],
-        ["Passive Range of Motion (PROM)"],
-        ["Strengthening Exercises"],
-        ["Resistance Band Exercises"],
-        ["Stretching Exercises"],
-        ["Isometric Exercises"],
-        ["Isotonic Exercises"],
-        ["Core Strengthening"],
-        ["Balance Training"],
-        ["Gait Training"],
-        ["Posture Correction"],
-        ["Functional Training"],
-        ["Breathing Exercises"],
-        ["Flexibility Exercises"],
-        ["Proprioception Training"],
-        ["Pelvic Floor Exercises"],
-      ],
-    },
-    {
-      category: "Advanced Rehabilitation Techniques",
-      items: [
-        ["Kinesiology Taping"],
-        ["Rigid Taping"],
-        ["Dry Needling"],
-        ["Cupping Therapy"],
-        ["Instrument-Assisted Soft Tissue Mobilization (IASTM)"],
-        ["Neurodynamic Mobilization"],
-        ["Vestibular Rehabilitation"],
-        ["Neurological Rehabilitation"],
-        ["Sports Rehabilitation"],
-        ["Post-Surgical Rehabilitation"],
-        ["Cardiac Rehabilitation"],
-        ["Pulmonary Rehabilitation"],
-      ],
-    },
-    {
-      category: "Traction Therapy",
-      items: [
-        ["Cervical Traction"],
-        ["Lumbar Traction"],
-        ["Mechanical Traction"],
-        ["Manual Traction"],
-      ],
-    },
-    {
-      category: "Special Treatment Categories",
-      items: [
-        ["Posture Assessment and Correction"],
-        ["Ergonomic Training"],
-        ["Pain Management"],
-        ["Fracture Rehabilitation"],
-        ["Stroke Rehabilitation"],
-        ["Arthritis Rehabilitation"],
-        ["Frozen Shoulder Rehabilitation"],
-        ["Sciatica Management"],
-        ["Sports Injury Rehabilitation"],
-        ["Post-Knee Replacement Rehabilitation"],
-        ["Post-Hip Replacement Rehabilitation"],
-      ],
-    },
-  ];
-  function renderDoctorTreatmentOptions() {
-    $("doctorTreatmentOptions").innerHTML = doctorTreatmentCatalog
-      .map(
-        (group, index) =>
-          `<details class="treatment-group" ${index === 0 ? "open" : ""}><summary>${esc(group.category)}</summary><div class="checks">${group.items
-            .map((item) => {
-              const label = item[0],
-                purpose = item[1] || "",
-                value = `${group.category} — ${label}`;
-              return `<label class="check treatment-option"><input type="checkbox" name="doctorTreatment" value="${esc(value)}"><span>${esc(label)}</span>${purpose ? `<small class="treatment-purpose">· ${esc(purpose)}</small>` : ""}</label>`;
-            })
-            .join("")}</div></details>`,
-      )
-      .join("");
-  }
-  renderDoctorTreatmentOptions();
-  function loadDoctorTreatments() {
-    const p = db.patients.find((x) => x.id === $("doctorPatient").value),
-      mode = $("doctorMode").value,
-      treatments = p
-        ? (mode === "HomeVisit" ? p.homeTreat : p.clinicTreat) || []
-        : [],
-      otherEntry = treatments.find((t) => t.startsWith("Other:"));
-    document
-      .querySelectorAll("[name=doctorTreatment]")
-      .forEach(
-        (c) =>
-          (c.checked =
-            c.value === "__OTHER__"
-              ? !!otherEntry
-              : treatments.includes(c.value)),
-      );
-    $("doctorOtherTreatment").value = otherEntry?.slice(6).trim() || "";
-  }
-  function loadDoctorPlan() {
-    const p = db.patients.find((x) => x.id === $("doctorPatient").value),
-      mode =
-        p?.mode ||
-        (p?.homeTreat?.length && !p?.clinicTreat?.length
-          ? "HomeVisit"
-          : "Inclinic");
-    $("doctorMode").value = p ? mode : "";
-    $("doctorPrice").value = p
-      ? Number(mode === "HomeVisit" ? p.homeRate || 0 : p.clinicRate || 0)
-      : "";
-    $("doctorNotes").value = p?.notes || "";
-    loadDoctorTreatments();
-  }
-  $("doctorPatient").onchange = loadDoctorPlan;
-  $("doctorMode").onchange = () => {
-    const p = db.patients.find((x) => x.id === $("doctorPatient").value),
-      mode = $("doctorMode").value;
-    $("doctorPrice").value = p
-      ? Number(mode === "HomeVisit" ? p.homeRate || 0 : p.clinicRate || 0)
-      : "";
-    loadDoctorTreatments();
-  };
-  $("doctorForm").onsubmit = (e) => {
-    e.preventDefault();
-    const id = $("doctorPatient").value,
-      mode = $("doctorMode").value,
-      price = $("doctorPrice").value,
-      other = $("doctorOtherTreatment").value.trim();
-    if (!id || !mode || price === "") {
-      toast("Choose a patient, setting, and price.");
-      return;
-    }
-    const checks = [
-        ...document.querySelectorAll("[name=doctorTreatment]:checked"),
-      ],
-      hasOther = checks.some((c) => c.value === "__OTHER__");
-    if (hasOther && !other) {
-      toast("Enter the other treatment type.");
-      return;
-    }
-    const treatments = checks.map((c) =>
-      c.value === "__OTHER__" ? `Other: ${other}` : c.value,
-    );
-    db.patients = db.patients.map((p) =>
-      p.id === id
-        ? {
-            ...p,
-            mode,
-            clinicRate:
-              mode === "Inclinic" ? Number(price) : Number(p.clinicRate || 0),
-            homeRate:
-              mode === "HomeVisit" ? Number(price) : Number(p.homeRate || 0),
-            clinicTreat: mode === "Inclinic" ? treatments : p.clinicTreat || [],
-            homeTreat: mode === "HomeVisit" ? treatments : p.homeTreat || [],
-            notes: $("doctorNotes").value.trim(),
-          }
-        : p,
-    );
-    save();
-    toast("Doctor details saved");
-  };
-  function render() {
-    renderStats();
-    renderPatients();
-    renderSelects();
-    renderVisits();
-    renderSettingTrackers();
-    renderInvoice();
-    renderAdmin();
-    if (selectedPatientId) renderPatientDetail();
-  }
-  function newPatientId(mobile) {
-    const digits = String(mobile || "").replace(/\D/g, "");
-    return digits ? `SPC-${digits}` : "";
-  }
-  function resetForm() {
-    $("patientForm").reset();
-    $("editId").value = "";
-    $("pStart").value = today();
-    $("pId").disabled = false;
-    $("pPhone").disabled = false;
-    $("pId").value = "";
-  }
-  function editPatient(id) {
-    const p = db.patients.find((x) => x.id === id);
-    if (!p) return;
-    switchView("patientFormView");
-    $("editId").value = p.id;
-    $("pId").value = p.id;
-    $("pId").disabled = true;
-    $("pPhone").disabled = true;
-    $("pName").value = p.name || "";
-    $("pAge").value = p.age || "";
-    $("pPhone").value = p.phone || "";
-    $("pGender").value = p.gender || "";
-    $("pStart").value = p.start || "";
-    $("pAddress").value = p.address || "";
-    $("pDiagnosis").value = p.diagnosis || "";
-    $("pAssessment").value = p.assessment || "";
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-  $("pPhone").oninput = () => {
-    if (!$("editId").value) {
-      $("pId").value = newPatientId($("pPhone").value);
-      const digits = $("pPhone").value.replace(/\D/g, "");
-      if (digits.length >= 10 && digits.length <= 15) $("pName").focus();
-    }
-  };
-  $("patientForm").onsubmit = (e) => {
-    e.preventDefault();
-    const existing = $("editId").value,
-      mobile = $("pPhone").value.trim(),
-      digits = mobile.replace(/\D/g, "");
-    if (digits.length < 10 || digits.length > 15) {
-      toast("Enter a valid mobile number with 10 to 15 digits.");
-      return;
-    }
-    const id = existing || newPatientId(mobile);
-    $("pId").value = id;
-    const phoneDup = db.patients.some(
-      (p) =>
-        p.id !== existing &&
-        String(p.phone || "").replace(/\D/g, "") === digits,
-    );
-    if (phoneDup) {
-      toast("This mobile number is already registered.");
-      return;
-    }
-    const dup = db.patients.some(
-      (p) => p.id.toLowerCase() === id.toLowerCase() && p.id !== existing,
-    );
-    if (dup) {
-      toast("That patient ID is already in use.");
-      return;
-    }
-    const p = {
-      id,
-      name: $("pName").value.trim(),
-      age: $("pAge").value,
-      phone: mobile,
-      gender: $("pGender").value,
-      start: $("pStart").value,
-      address: $("pAddress").value.trim(),
-      diagnosis: $("pDiagnosis").value.trim(),
-      assessment: $("pAssessment").value.trim(),
-    };
-    if (existing)
-      db.patients = db.patients.map((x) =>
-        x.id === existing ? { ...x, ...p } : x,
-      );
-    else
-      db.patients.push({
-        ...p,
-        clinicRate: 0,
-        homeRate: 0,
-        mode: "",
-        notes: "",
-        clinicTreat: [],
-        homeTreat: [],
-      });
-    save();
-    resetForm();
-    switchView("patientsView");
-    toast(existing ? "Patient details updated" : "Patient saved");
-  };
-  $("newPatientBtn").onclick = () => {
-    resetForm();
-    switchView("patientFormView");
-  };
-  $("cancelPatient").onclick = () => {
-    resetForm();
-    switchView("patientsView");
-  };
-  $("patientSearch").oninput = renderPatients;
-  $("patientModeFilter").onchange = renderPatients;
-  $("visitForm").onsubmit = (e) => {
-    e.preventDefault();
-    const patientId = $("vPatient").value,
-      p = db.patients.find((x) => x.id === patientId),
-      date = $("vDate").value,
-      status = $("vStatus").value,
-      mode = p?.mode;
-    if (!p) {
-      toast("Choose a registered patient.");
-      return;
-    }
-    if (!mode) {
-      toast(
-        "Set this patient’s visit setting and price on the Doctor screen first.",
-      );
-      return;
-    }
-    if (!date || !status) {
-      toast("Choose a date and mark Present or Absent.");
-      return;
-    }
-    if (date < (p.start || "")) {
-      toast("Attendance date cannot be before registration.");
-      return;
-    }
-    if (date > today()) {
-      toast("Future dates cannot be marked as attendance.");
-      return;
-    }
-    if (
-      db.visits.some(
-        (v) => v.patientId === patientId && v.date === date && v.mode === mode,
-      )
-    ) {
-      toast("Attendance for this patient and date is already recorded.");
-      return;
-    }
-    const fee =
-      status === "Completed"
-        ? Number(mode === "HomeVisit" ? p.homeRate || 0 : p.clinicRate || 0)
-        : 0;
-    db.visits.push({
-      id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-      patientId,
-      date,
-      mode,
-      status,
-      fee,
-      comment: "",
-    });
-    save();
-    $("vDate").value = today();
-    $("vStatus").value = "";
-    toast(status === "Absent" ? "Absence recorded" : "Patient marked present");
-  };
-  $("vPatient").onchange = () => {
-    const p = db.patients.find((x) => x.id === $("vPatient").value);
-    $("vDate").min = p?.start || "";
-    $("vDate").max = today();
-    $("vDate").value = today();
-    $("vStatus").value = "";
-  };
-  $("vDate").value = today();
-  $("visitSearch").oninput = renderVisits;
-  $("modeFilter").onchange = renderVisits;
-  $("clearVisitFilters").onclick = () => {
-    $("visitSearch").value = "";
-    $("modeFilter").value = "";
-    renderVisits();
-  };
-  function renderInvoice() {
-    const id = $("invoicePatient").value,
-      p = db.patients.find((p) => p.id === id),
-      el = $("invoiceContent");
-    if (!p) {
-      el.innerHTML =
-        '<div class="empty">Choose a patient to generate their invoice.</div>';
-      return;
-    }
-    const visits = feesFor(id).sort((a, b) => a.date.localeCompare(b.date)),
-      clinic = visits.filter(
-        (v) =>
-          v.mode === "Inclinic" && (v.status || "Completed") === "Completed",
-      ),
-      home = visits.filter(
-        (v) =>
-          v.mode === "HomeVisit" && (v.status || "Completed") === "Completed",
-      ),
-      sum = (vs) => vs.reduce((a, v) => a + Number(v.fee || 0), 0),
-      name = $("clinicName").value || "Sita Physiotherapy Clinic";
-    el.innerHTML = `<div class="invoice-head"><div><h1>${esc(name)}</h1><div class="muted">Physiotherapy care · Patient invoice / visit statement</div></div><div style="text-align:right"><strong>STATEMENT</strong><br><span class="muted">Generated ${esc(today())}</span></div></div><div class="inv-details"><div class="invbox"><strong>Patient</strong><br>${esc(p.name)}<br><span class="muted">Patient ID: ${esc(p.id)}</span></div><div class="invbox"><strong>Contact &amp; address</strong><br>${esc(p.phone || "—")}<br>${esc(p.address || "—")}</div><div><strong>Age / gender:</strong> ${esc(p.age || "—")} / ${esc(p.gender || "—")}<br><strong>Starting date:</strong> ${esc(p.start || "—")}</div><div><strong>Diagnosis:</strong> ${esc(p.diagnosis || "—")}<br><strong>Assessment:</strong> ${esc(p.assessment || "—")}</div></div><p><strong>Visit setting:</strong> ${esc(p.mode === "HomeVisit" ? "Home visit" : p.mode === "Inclinic" ? "In clinic" : "Not set")}<br><strong>Treatment types:</strong> ${esc(((p.mode === "HomeVisit" ? p.homeTreat : p.clinicTreat) || []).join(", ") || "—")}<br><strong>Rate per completed visit:</strong> ${money(p.mode === "HomeVisit" ? p.homeRate : p.clinicRate)}</p></p><div class="table-wrap"><table><thead><tr><th>Date</th><th>Patient ID</th><th>Patient</th><th>Setting</th><th>Attendance</th><th>Visit note</th><th>Fee</th></tr></thead><tbody>${visits.length ? visits.map((v) => `<tr><td>${esc(v.date)}</td><td>${esc(p.id)}</td><td>${esc(p.name)}</td><td>${esc(v.mode === "HomeVisit" ? "Home visit" : "In clinic")}</td><td>${attendanceLabel(v)}</td><td>${esc(v.comment || "—")}</td><td>${money(v.fee || 0)}</td></tr>`).join("") : '<tr><td colspan="6" class="empty">No visit fees recorded.</td></tr>'}</tbody></table></div><div style="max-width:400px;margin:18px 0 0 auto"><div class="invbox">In clinic: ${clinic.length} days × ${money(p.clinicRate || 0)} = <strong style="float:right">${money(clinic.length * Number(p.clinicRate || 0))}</strong><br>Home visits: ${home.length} days × ${money(p.homeRate || 0)} = <strong style="float:right">${money(home.length * Number(p.homeRate || 0))}</strong><hr><strong>Completed days: ${clinic.length + home.length} · Absences: ${visits.filter((v) => v.status === "Absent").length}</strong><strong style="float:right">${money(clinic.length * Number(p.clinicRate || 0) + home.length * Number(p.homeRate || 0))}</strong></div></div>${p.notes ? `<div style="margin-top:20px"><strong>Doctor's treatment notes</strong><p>${esc(p.notes).replace(/\n/g, "<br>")}</p></div>` : ""}<p class="fine" style="margin-top:25px">This statement reflects the patient and visit information recorded in the clinic register.</p>`;
-  }
-  $("shareInvoice").onclick = async () => {
-    const id = $("invoicePatient").value,
-      p = db.patients.find((x) => x.id === id);
-    if (!p) {
-      toast("Choose a patient first.");
-      return;
-    }
-    const visits = feesFor(id).filter(
-        (v) => (v.status || "Completed") === "Completed",
-      ),
-      total = visits.reduce((a, v) => a + Number(v.fee || 0), 0),
-      text = `${$("clinicName").value || "Sita Physiotherapy Clinic"} invoice for ${p.name} (${p.id})\nVisits: ${visits.length}\nTotal: ${money(total)}`;
-    try {
-      if (navigator.share)
-        await navigator.share({ title: `Invoice · ${p.name}`, text });
-      else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(text);
-        toast("Invoice summary copied to clipboard");
-      } else toast("Sharing is not supported in this browser.");
-    } catch (e) {
-      if (e.name !== "AbortError") toast("Unable to share invoice.");
-    }
-  };
-  $("invoicePatient").onchange = renderInvoice;
-  $("clinicName").oninput = renderInvoice;
-  $("printInvoice").onclick = () => {
-    if (!$("invoicePatient").value) {
-      toast("Choose a patient first.");
-      return;
-    }
-    window.print();
-  };
-  function xml(s) {
-    return String(s ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&apos;");
-  }
-  function sheet(name, headers, rows) {
-    const data = [headers, ...rows];
-    return `<Worksheet ss:Name="${xml(name)}"><Table>${data.map((row) => `<Row>${row.map((x) => `<Cell><Data ss:Type="String">${xml(x)}</Data></Cell>`).join("")}</Row>`).join("")}</Table></Worksheet>`;
-  }
-  function exportExcel() {
-    const patients = db.patients.map((p) => [
-      p.id,
-      p.name,
-      p.age,
-      p.phone,
-      p.gender,
-      p.address,
-      p.start,
-      p.diagnosis,
-      p.assessment,
-      p.clinicRate,
-      p.homeRate,
-      (p.clinicTreat || []).join(", "),
-      (p.homeTreat || []).join(", "),
-      p.notes,
-    ]);
-    const visits = db.visits.map((v) => {
-      const p = db.patients.find((x) => x.id === v.patientId);
-      return [
-        v.date,
-        v.patientId,
-        p?.name || "Unknown patient",
-        v.mode,
-        v.status || "Completed",
-        v.mode === "HomeVisit"
-          ? (p?.homeTreat || []).join(", ")
-          : (p?.clinicTreat || []).join(", "),
-        v.fee || 0,
-        v.comment,
-      ];
-    });
-    const workbook = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><DocumentProperties xmlns="urn:schemas-microsoft-com:office:office"><Title>Sita Physiotherapy Clinic Records</Title></DocumentProperties>${sheet("Patients", ["Patient ID", "Patient Name", "Age", "Mobile Number", "Gender", "Address", "Starting Date", "Diagnosis", "Assessment", "Inclinic Fee", "Home Visit Fee", "Inclinic Treatments", "Home Visit Treatments", "Doctor's Notes"], patients)}${sheet("Visit Log", ["Date", "Patient ID", "Patient Name", "Setting", "Attendance", "Treatments", "Fee (INR)", "Visit Note"], visits)}</Workbook>`;
-    download(
-      new Blob(["\ufeff", workbook], {
-        type: "application/vnd.ms-excel;charset=utf-8",
-      }),
-      `Sita_Physiotherapy_Records_${today()}.xls`,
-    );
-    toast("Excel workbook downloaded");
-  }
-  function download(blob, name) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }
-  $("exportBtn").onclick = exportExcel;
-  $("backupBtn").onclick = () => {
-    download(
-      new Blob(
-        [
-          JSON.stringify(
-            { ...db, exportedAt: new Date().toISOString() },
-            null,
-            2,
-          ),
-        ],
-        { type: "application/json" },
-      ),
-      `Sita_Physiotherapy_Backup_${today()}.json`,
-    );
-    toast("Backup downloaded");
-  };
-  $("restoreBtn").onclick = () => $("restoreFile").click();
-  $("restoreFile").onchange = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    try {
-      const d = JSON.parse(await file.text());
-      if (!Array.isArray(d.patients) || !Array.isArray(d.visits)) throw Error();
-      if (
-        confirm(
-          `Restore ${d.patients.length} patients and ${d.visits.length} visits? This replaces data in this browser.`,
-        )
-      ) {
-        db = { patients: d.patients, visits: d.visits };
-        save();
-        toast("Backup restored");
-      }
-    } catch {
-      toast("Could not read that backup file.");
-    }
-    e.target.value = "";
-  };
-  load();
-  resetForm();
-  render();
-})();
 
-(() => {
-  const form = document.getElementById("staffRegisterForm");
-  if (!form) return;
+  const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+  const money = (rupees) => "₹" + Number(rupees || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const moneyMinor = (paise) => money(minorToRupees(paise));
+  const today = () => {
+    const date = new Date();
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  };
+  const dateLabel = (value) => value ? new Date(`${value}T12:00:00`).toLocaleDateString("en-IN") : "—";
+  const statusLabel = (status) => status === "Completed" ? "Present" : status === "Cancelled" ? "Cancelled" : "Absent";
+  const noRecords = (message, colspan = 8) => `<tr><td colspan="${colspan}" class="empty">${esc(message)}</td></tr>`;
 
-  document.getElementById("staffLogoutBtn")?.addEventListener("click", async () => {
-    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+  function toast(message, isError = false) {
+    const element = $("toast");
+    element.textContent = message;
+    element.classList.toggle("error", isError);
+    element.classList.remove("hidden");
+    setTimeout(() => element.classList.add("hidden"), 3200);
+  }
+
+  function clearPrivateState() {
+    clinicApi.abortAll();
+    planCache.clear();
+    state.patients = [];
+    state.sessions = [];
+    state.detailSessions = [];
+    state.patientTotal = state.sessionTotal = state.detailTotal = 0;
+    state.dashboard = state.selectedPatient = state.detailSummary = state.invoice = null;
+    state.doctorPlans = [];
+    state.attendancePlan = null;
+    state.activeDoctorPlan = state.latestAssessment = null;
+    state.assessments = [];
+    state.assessmentTotal = 0;
+    state.invoiceController?.abort();
+    state.createKey = null;
+    for (const id of ["patientRows", "visitRows", "clinicRows", "homeRows", "detailAttendance", "adminPatientRows", "staffRows", "doctorPlanHistory", "doctorAssessmentHistory", "invoiceContent", "recentActivity", "performanceChart", "completionSummary", "stats", "detailStats"]) {
+      const element = $(id);
+      if (element) element.replaceChildren();
+    }
+    for (const id of ["pName", "pPhone", "pAge", "pGender", "pStart", "pAddress", "pId", "editId", "doctorPrice", "doctorNotes", "doctorOtherTreatment", "doctorComplaint", "doctorHistory", "doctorDiagnosis", "doctorAssessment", "vDate", "vFee", "vComment", "vTreatments", "detailName", "detailMeta", "staffMessage"]) {
+      const element = $(id);
+      if (element) { if ("value" in element) element.value = ""; else element.textContent = ""; }
+    }
+    document.querySelectorAll('[name="doctorTreatment"]').forEach((checkbox) => { checkbox.checked = false; });
+    for (const id of ["doctorPatient", "vPatient", "invoicePatient"]) if ($(id)) $(id).replaceChildren(new Option("Choose patient", ""));
+  }
+
+  clinicApi.setUnauthorizedHandler(() => {
+    clearPrivateState();
     location.replace("/staff-login/");
   });
 
-  const adminTab = document.querySelector('.tab[data-view="adminView"]');
-  const message = document.getElementById("staffMessage");
-  const rows = document.getElementById("staffRows");
-  const escapeHtml = (value) =>
-    String(value ?? "").replace(/[&<>"']/g, (character) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        character
-      ],
-    );
-  const showMessage = (value, error = false) => {
-    message.textContent = value;
-    message.style.color = error ? "#a13b36" : "";
-  };
-  const api = async (url, options = {}) => {
-    const response = await fetch(url, {
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-      ...options,
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || "Request failed.");
-    return result;
-  };
-  const loadStaff = async () => {
-    const result = await api("/api/staff");
-    rows.innerHTML = result.staff.length
-      ? result.staff
-          .map(
-            (person) => `<tr>
-              <td>${escapeHtml(person.full_name)}</td>
-              <td>${escapeHtml(person.email)}</td>
-              <td>${escapeHtml(person.role)}</td>
-              <td>${person.active ? "Active" : "Inactive"}</td>
-              <td>${escapeHtml(person.created_at || "—")}</td>
-              <td>${person.active && person.role !== "admin" ? `<button class="btn small danger" type="button" data-disable-staff="${escapeHtml(person.email)}">Remove access</button>` : "—"}</td>
-            </tr>`,
-          )
-          .join("")
-      : '<tr><td colspan="6" class="empty">No staff accounts registered.</td></tr>';
-  };
+  async function logout() {
+    clearPrivateState();
+    await clinicApi.logout();
+    location.replace("/staff-login/");
+  }
+  $("staffLogoutBtn").addEventListener("click", logout);
 
-  (async () => {
-    try {
-      const current = await api("/api/me");
-      if (current.role === "staff") {
-        document.querySelector('.tab[data-view="doctorView"]')?.classList.add("hidden");
-        document.getElementById("doctorView")?.classList.add("hidden");
-      }
-      if (current.role !== "admin") return;
-      adminTab?.classList.remove("hidden");
-      await loadStaff();
-    } catch {
-      showMessage("Administrator tools are unavailable. Confirm your administrator role and Google Sheet connection.", true);
-    }
-  })();
+  function switchView(id) {
+    document.querySelectorAll(".view").forEach((view) => view.classList.toggle("active", view.id === id));
+    document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === id));
+    if (id === "dashboardView") loadDashboard();
+    if (id === "patientsView") loadPatients({ page: state.patientPage });
+    if (["visitsView", "clinicView", "homeView"].includes(id)) loadSessions({ page: state.sessionPage });
+    if (id === "invoiceView") renderInvoice();
+  }
 
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    const submit = form.querySelector('[type="submit"]');
-    submit.disabled = true;
-    showMessage("Registering staff...");
+  document.querySelectorAll(".tab").forEach((button) => button.addEventListener("click", () => {
+    if (button.classList.contains("hidden")) return;
+    if (button.dataset.view === "patientFormView" && !$("editId").value) resetPatientForm();
+    switchView(button.dataset.view);
+  }));
+
+  const treatmentCatalog = [
+    { category: "Electrotherapy (Electro Modalities)", items: [["TENS Therapy", "Pain relief"], ["IFT (Interferential Therapy)", "Pain management"], ["Ultrasound Therapy", "Soft tissue treatment"], ["SWD (Short Wave Diathermy)", "Deep heating"], ["MWD (Microwave Diathermy)", "Heat therapy"], ["EMS (Electrical Muscle Stimulation)", "Muscle stimulation"], ["NMES", "Neuromuscular stimulation"], ["FES", "Functional electrical stimulation"], ["Russian Stimulation", "Muscle strengthening"], ["Laser Therapy", "Pain and tissue management"], ["Shockwave Therapy", "Extracorporeal shockwave therapy"], ["Infrared Therapy", "Superficial heat"], ["Hot Pack", "Superficial heat"], ["Cold Pack", "Cryotherapy"], ["Cryotherapy", "Cold therapy"]] },
+    { category: "Manual Therapy", items: [["Joint Mobilization"], ["Joint Manipulation"], ["Soft Tissue Mobilization"], ["Deep Tissue Massage"], ["Myofascial Release"], ["Trigger Point Release"], ["Muscle Energy Technique (MET)"], ["Manual Traction"], ["Cervical Mobilization"], ["Lumbar Mobilization"], ["Lymphatic Drainage"], ["Scar Tissue Mobilization"], ["Spinal Mobilization"], ["Passive Range of Motion (PROM)"], ["Passive Stretching"]] },
+    { category: "Exercise Therapy", items: [["Active Range of Motion (AROM)"], ["Passive Range of Motion (PROM)"], ["Strengthening Exercises"], ["Resistance Band Exercises"], ["Stretching Exercises"], ["Isometric Exercises"], ["Isotonic Exercises"], ["Core Strengthening"], ["Balance Training"], ["Coordination Exercises"], ["Gait Training"], ["Posture Correction"], ["Functional Training"], ["Breathing Exercises"], ["Proprioception Training"], ["Sports Rehabilitation"], ["Flexibility Exercises"], ["Pelvic Floor Exercises"]] },
+    { category: "Advanced Rehabilitation Techniques", items: [["Kinesiology Taping"], ["Rigid Taping"], ["Dry Needling"], ["Cupping Therapy"], ["Instrument-Assisted Soft Tissue Mobilization (IASTM)"], ["Neurodynamic Mobilization"], ["Vestibular Rehabilitation"], ["Neurological Rehabilitation"], ["Sports Rehabilitation"], ["Post-Surgical Rehabilitation"], ["Cardiac Rehabilitation"], ["Pulmonary Rehabilitation"], ["Hydrotherapy"], ["Postoperative Rehabilitation"], ["Cardiopulmonary Rehabilitation"], ["Ergonomic Training"], ["Assistive Device Training"], ["Patient Education"]] },
+    { category: "Traction Therapy", items: [["Cervical Traction"], ["Lumbar Traction"], ["Mechanical Traction"], ["Manual Traction"]] },
+    { category: "Special Treatment Categories", items: [["Posture Assessment and Correction"], ["Ergonomic Training"], ["Pain Management"], ["Fracture Rehabilitation"], ["Stroke Rehabilitation"], ["Arthritis Rehabilitation"], ["Frozen Shoulder Rehabilitation"], ["Sciatica Management"], ["Sports Injury Rehabilitation"], ["Post-Knee Replacement Rehabilitation"], ["Post-Hip Replacement Rehabilitation"]] },
+  ];
+
+  function patientOptions(select, previous) {
+    const old = previous ?? select.value;
+    const available = [...state.patients];
+    if (state.selectedPatient && !available.some((patient) => patient.patientId === state.selectedPatient.patientId)) available.unshift(state.selectedPatient);
+    select.innerHTML = '<option value="">Choose patient</option>' + available.map((patient) =>
+      `<option value="${esc(patient.patientId)}">${esc(patient.name)} · ${esc(patient.patientId)}</option>`).join("");
+    if (available.some((patient) => patient.patientId === old)) select.value = old;
+  }
+
+  function refreshPatientSelects() {
+    for (const id of ["doctorPatient", "vPatient", "invoicePatient"]) if ($(id)) patientOptions($(id));
+  }
+
+  function renderPatientPagination() {
+    const pages = Math.max(1, Math.ceil(state.patientTotal / PAGE_SIZE));
+    $("patientsPageInfo").textContent = `Page ${state.patientPage} of ${pages} · ${state.patientTotal} patients`;
+    $("patientsPrevious").disabled = state.patientPage <= 1;
+    $("patientsNext").disabled = state.patientPage >= pages;
+  }
+
+  async function loadPatients({ page = state.patientPage, search = $("patientSearch").value.trim(), setting = $("patientModeFilter").value, signal } = {}) {
+    if (!state.role) return;
+    state.patientSearchController?.abort();
+    const controller = signal ? null : new AbortController();
+    if (controller) state.patientSearchController = controller;
     try {
-      await api("/api/staff", {
-        method: "POST",
-        body: JSON.stringify({
-          fullName: document.getElementById("staffFullName").value.trim(),
-          email: document.getElementById("staffEmail").value.trim(),
-          mobile: document.getElementById("staffMobile").value.trim(),
-          role: document.getElementById("staffRole").value,
-        }),
-      });
-      form.reset();
-      showMessage("Staff account added. They can now request an email sign-in code.");
-      await loadStaff();
+      const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
+      if (search) query.set("search", search);
+      if (setting) query.set("setting", setting);
+      const result = await clinicApi.get(`/api/patients?${query}`, { signal: signal || controller?.signal });
+      state.patients = result.patients;
+      state.patientTotal = result.total;
+      state.patientPage = result.page;
+      renderPatients();
+      refreshPatientSelects();
+      if (state.role === "admin") renderAdminPatients();
     } catch (error) {
-      showMessage(error.message || "Could not register staff.", true);
-    } finally {
-      submit.disabled = false;
+      if (error.name !== "AbortError") toast(error.message || "Could not load patients.", true);
     }
+  }
+
+  function renderPatients() {
+    const staff = state.role === "staff";
+    const rows = state.patients.map((patient) => {
+      const summary = patient.sessionSummary || {};
+      const modes = patient.activeSettings || [];
+      const actions = `<button class="btn small" data-detail="${esc(patient.patientId)}">History</button> <button class="btn small" data-edit="${esc(patient.patientId)}">Edit</button>${staff ? "" : ` <button class="btn small" data-invoice="${esc(patient.patientId)}">Statement</button>`}${state.role === "admin" ? ` <button class="btn small danger" data-archive="${esc(patient.patientId)}">Archive</button>` : ""}`;
+      return `<tr><td><strong>${esc(patient.name)}</strong></td><td>${esc(patient.patientId)}</td><td>${esc(patient.age ?? "—")} / ${esc(patient.gender || "—")}</td><td>${esc(patient.phone || "—")}</td><td>${esc(patient.startDate || "—")}</td><td>${modes.map((mode) => `<span class="pill">${mode === "HomeVisit" ? "Home visit" : "In clinic"}</span>`).join(" ") || "—"}</td><td>${esc(summary.lastSessionDate || patient.startDate || "—")}</td><td>${staff ? "—" : `${Number(summary.completed || 0)} completed<br>${Number(summary.absent || 0)} absent`}</td><td>${staff ? "—" : moneyMinor(summary.chargesMinor)}</td><td>${actions}</td></tr>`;
+    });
+    $("patientRows").innerHTML = rows.length ? rows.join("") : noRecords(state.patientTotal ? "No patients match this search." : "No patients yet. Select Add patient to begin.", 10);
+    renderPatientPagination();
+    $("patientRows").querySelectorAll("[data-detail]").forEach((button) => button.onclick = () => openPatientDetail(button.dataset.detail));
+    $("patientRows").querySelectorAll("[data-edit]").forEach((button) => button.onclick = () => editPatient(button.dataset.edit));
+    $("patientRows").querySelectorAll("[data-invoice]").forEach((button) => button.onclick = () => selectInvoicePatient(button.dataset.invoice));
+    $("patientRows").querySelectorAll("[data-archive]").forEach((button) => button.onclick = () => archive(button.dataset.archive));
+  }
+
+  async function loadDashboard() {
+    if (!state.role) return;
+    try {
+      const result = await clinicApi.get("/api/dashboard");
+      state.dashboard = result;
+      const totals = result.totals;
+      const charges = state.role === "staff" ? "" : `<div class="stat"><b>${moneyMinor(totals.chargesMinor)}</b><span>Completed visit charges · not payments</span></div>`;
+      $("stats").innerHTML = `<div class="stat"><b>${totals.patients}</b><span>Active patients</span></div><div class="stat"><b>${totals.completedSessions}</b><span>Completed sessions</span></div>${charges}<div class="stat"><b>${totals.absentSessions}</b><span>Absences</span></div>`;
+      const performance = result.performance;
+      const max = Math.max(1, ...performance.map((row) => row.completedSessions));
+      $("performanceChart").innerHTML = `<div style="display:flex;align-items:end;gap:12px;height:190px;min-width:360px;padding:10px">${performance.map((row) => `<div style="flex:1;text-align:center"><div class="fine">${row.completedSessions}${row.chargesMinor == null ? "" : ` · ${moneyMinor(row.chargesMinor)}`}</div><div style="height:${Math.max(5, row.completedSessions / max * 130)}px;background:var(--teal);border-radius:7px 7px 2px 2px;margin:6px 10px"></div><strong>${esc(new Date(`${row.month}-01T12:00:00`).toLocaleDateString("en-IN", { month: "short" }))}</strong></div>`).join("")}</div>`;
+      $("recentActivity").innerHTML = result.recent.length ? result.recent.map((item) => `<p style="border-bottom:1px solid var(--line);padding:6px 0;margin:0"><strong>${esc(item.patientName)}</strong> · ${esc(dateLabel(item.sessionDate))}<br><span class="fine">${item.setting === "HomeVisit" ? "Home visit" : "In clinic"} · ${statusLabel(item.attendance)}${item.chargesMinor == null ? "" : ` · ${moneyMinor(item.chargesMinor)} visit charge`}</span></p>`).join("") : '<p class="muted">No session activity yet.</p>';
+      $("completionSummary").innerHTML = `<p><strong>${totals.clinicCompleted}</strong> completed in clinic sessions</p><p><strong>${totals.homeCompleted}</strong> completed home visits</p><p><strong>${totals.absentSessions}</strong> absences recorded</p><p><strong>${totals.cancelledSessions}</strong> cancelled sessions</p>${totals.chargesMinor == null ? "" : `<p><strong>${moneyMinor(totals.chargesMinor)}</strong> in completed visit charges, not payments</p>`}`;
+    } catch (error) { toast(error.message || "Could not load the dashboard.", true); }
+  }
+
+  function renderVisits() {
+    const staff = state.role === "staff";
+    $("visitRows").innerHTML = state.sessions.length ? state.sessions.map((session) => `<tr><td>${esc(dateLabel(session.sessionDate))}</td><td>${esc(session.patientName)}</td><td><button class="btn small" data-detail-session="${esc(session.patientId)}">${esc(session.patientId)}</button></td><td>${session.setting === "HomeVisit" ? "Home visit" : "In clinic"}</td><td>${statusLabel(session.attendance)}</td><td>${staff ? "—" : esc((session.treatments || []).join(", ") || "—")}</td><td>${staff ? "—" : moneyMinor(session.feeMinor)}</td><td>${staff ? "—" : esc(session.notes || "—")}</td><td>${session.attendance === "Cancelled" ? "—" : `<button class="btn small" data-attendance-session="${esc(session.sessionId)}" data-next-status="${session.attendance === "Completed" ? "Absent" : "Completed"}">Mark ${session.attendance === "Completed" ? "absent" : "present"}</button> <button class="btn small danger" data-cancel-session="${esc(session.sessionId)}">Cancel</button>`}${staff ? "" : ` <button class="btn small" data-edit-session="${esc(session.sessionId)}">Edit note</button>`}</td></tr>`).join("") : noRecords("No sessions match these filters.", 9);
+    const pages = Math.max(1, Math.ceil(state.sessionTotal / PAGE_SIZE));
+    $("visitsPageInfo").textContent = `Page ${state.sessionPage} of ${pages} · ${state.sessionTotal} sessions`;
+    $("visitsPrevious").disabled = state.sessionPage <= 1;
+    $("visitsNext").disabled = state.sessionPage >= pages;
+    const currentCharges = state.sessions.reduce((total, session) => total + (session.attendance === "Completed" ? Number(session.feeMinor || 0) : 0), 0);
+    $("visitTotals").textContent = staff ? `Showing ${state.sessions.length} sessions on this page.` : `This page: ${state.sessions.length} sessions · ${moneyMinor(currentCharges)} completed visit charges (not payments).`;
+    $("visitRows").querySelectorAll("[data-detail-session]").forEach((button) => button.onclick = () => openPatientDetail(button.dataset.detailSession));
+    $("visitRows").querySelectorAll("[data-attendance-session]").forEach((button) => button.onclick = () => changeAttendance(button.dataset.attendanceSession, button.dataset.nextStatus));
+    $("visitRows").querySelectorAll("[data-cancel-session]").forEach((button) => button.onclick = () => changeAttendance(button.dataset.cancelSession, "Cancelled"));
+    $("visitRows").querySelectorAll("[data-edit-session]").forEach((button) => button.onclick = () => editSessionNote(button.dataset.editSession));
+    renderSettingTrackers();
+  }
+
+  async function loadSessions({ page = state.sessionPage, search = $("visitSearch").value.trim(), setting = $("modeFilter").value, signal } = {}) {
+    if (!state.role) return;
+    state.sessionSearchController?.abort();
+    const controller = signal ? null : new AbortController();
+    if (controller) state.sessionSearchController = controller;
+    try {
+      const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
+      if (search) query.set("search", search);
+      if (setting) query.set("setting", setting);
+      const result = await clinicApi.get(`/api/sessions?${query}`, { signal: signal || controller?.signal });
+      state.sessions = result.sessions;
+      state.sessionTotal = result.total;
+      state.sessionPage = result.page;
+      renderVisits();
+    } catch (error) { if (error.name !== "AbortError") toast(error.message || "Could not load sessions.", true); }
+  }
+
+  function renderSettingTrackers() {
+    for (const [setting, id] of [["Inclinic", "clinicRows"], ["HomeVisit", "homeRows"]]) {
+      const sessions = state.sessions.filter((session) => session.setting === setting);
+      $(id).innerHTML = sessions.length ? sessions.map((session) => `<tr><td>${esc(dateLabel(session.sessionDate))}</td><td>${esc(session.patientName)}<br><span class="fine">From ${esc(session.patientStartDate || "—")}</span></td><td>${esc(session.patientId)}</td><td><span class="pill">${statusLabel(session.attendance)}</span></td><td>${state.role === "staff" ? "—" : session.attendance === "Completed" ? moneyMinor(session.feeMinor) : money(0)}</td></tr>`).join("") : noRecords("No sessions on this page.", 5);
+    }
+  }
+
+  function pagePatientList(page) { loadPatients({ page }); }
+  $("patientsPrevious").onclick = () => pagePatientList(Math.max(1, state.patientPage - 1));
+  $("patientsNext").onclick = () => pagePatientList(state.patientPage + 1);
+  $("patientSearch").addEventListener("input", () => {
+    clearTimeout(state.patientSearchTimer);
+    state.patientSearchTimer = setTimeout(() => loadPatients({ page: 1 }), 250);
+  });
+  $("patientModeFilter").addEventListener("change", () => loadPatients({ page: 1 }));
+  $("visitsPrevious").onclick = () => loadSessions({ page: Math.max(1, state.sessionPage - 1) });
+  $("visitsNext").onclick = () => loadSessions({ page: state.sessionPage + 1 });
+  $("visitSearch").addEventListener("input", () => {
+    clearTimeout(state.sessionSearchTimer);
+    state.sessionSearchTimer = setTimeout(() => loadSessions({ page: 1 }), 250);
+  });
+  $("modeFilter").onchange = () => loadSessions({ page: 1 });
+  $("clearVisitFilters").onclick = () => { $("visitSearch").value = ""; $("modeFilter").value = ""; loadSessions({ page: 1 }); };
+
+  let selectedPatientId = "";
+  async function openPatientDetail(id, page = 1) {
+    selectedPatientId = id;
+    state.detailPage = page;
+    switchView("patientDetailView");
+    try {
+      const [patientResult, sessions] = await Promise.all([
+        clinicApi.get(`/api/patients/${encodeURIComponent(id)}`),
+        clinicApi.get(`/api/patients/${encodeURIComponent(id)}/sessions?page=${page}&pageSize=${PAGE_SIZE}`),
+      ]);
+      state.selectedPatient = patientResult.patient;
+      state.detailSessions = sessions.sessions;
+      state.detailSummary = sessions.summary || null;
+      state.detailTotal = sessions.total;
+      renderPatientDetail();
+    } catch (error) { toast(error.message || "Could not load this patient's history.", true); }
+  }
+
+  function renderPatientDetail() {
+    const patient = state.selectedPatient;
+    if (!patient) return;
+    $("detailName").textContent = patient.name;
+    $("detailMeta").textContent = `ID ${patient.patientId} · Registered ${patient.startDate || "—"}`;
+    const summary = state.detailSummary || {};
+    $("detailStats").innerHTML = `<div class="stat"><b>${summary.clinicCompleted ?? "—"}</b><span>Clinic sessions completed</span></div><div class="stat"><b>${summary.homeCompleted ?? "—"}</b><span>Home visits completed</span></div><div class="stat"><b>${summary.absent ?? "—"}</b><span>Absent sessions</span></div>${state.role === "staff" ? "" : `<div class="stat"><b>${moneyMinor(summary.chargesMinor)}</b><span>Visit charges · not payments</span></div>`}`;
+    const staff = state.role === "staff";
+    $("detailAttendance").innerHTML = state.detailSessions.length ? state.detailSessions.map((session) => `<tr><td>${esc(dateLabel(session.sessionDate))}</td><td>${esc(new Date(`${session.sessionDate}T12:00:00`).toLocaleDateString("en-IN", { weekday: "long" }))}</td><td>${session.setting === "HomeVisit" ? "Home visit" : "In clinic"}</td><td>${statusLabel(session.attendance)}</td><td>${staff ? "—" : moneyMinor(session.feeMinor)}</td><td>${staff ? "—" : esc(session.notes || "—")}</td></tr>`).join("") : noRecords("No session history is available.", 6);
+    const pages = Math.max(1, Math.ceil(state.detailTotal / PAGE_SIZE));
+    $("detailPageInfo").textContent = `Page ${state.detailPage} of ${pages} · ${state.detailTotal} sessions`;
+    $("detailPrevious").disabled = state.detailPage <= 1;
+    $("detailNext").disabled = state.detailPage >= pages;
+  }
+  $("detailPrevious").onclick = () => openPatientDetail(selectedPatientId, Math.max(1, state.detailPage - 1));
+  $("detailNext").onclick = () => openPatientDetail(selectedPatientId, state.detailPage + 1);
+  $("detailAddAttendance").onclick = () => {
+    switchView("visitsView");
+    const patient = state.selectedPatient;
+    patientOptions($("vPatient"), selectedPatientId);
+    $("vDate").value = today();
+    $("vSetting").value = patient?.activeSettings?.[0] || "";
+    loadAttendancePlan();
+  };
+  $("detailInvoice").onclick = () => selectInvoicePatient(selectedPatientId);
+
+  async function editPatient(id) {
+    try {
+      const { patient } = await clinicApi.get(`/api/patients/${encodeURIComponent(id)}`);
+      $("patientForm").reset();
+      $("editId").value = patient.patientId;
+      $("pId").value = patient.patientId;
+      $("pPhone").value = patient.phone || "";
+      $("pPhone").disabled = true;
+      $("pName").value = patient.name || "";
+      $("pAge").value = patient.age ?? "";
+      $("pGender").value = patient.gender || "";
+      $("pStart").value = patient.startDate || "";
+      $("pAddress").value = patient.address || "";
+      $("pId").disabled = true;
+      switchView("patientFormView");
+    } catch (error) { toast(error.message || "Could not load patient details.", true); }
+  }
+
+  function resetPatientForm() {
+    $("patientForm").reset();
+    $("editId").value = "";
+    $("pId").value = "";
+    $("pId").disabled = true;
+    $("pPhone").disabled = false;
+    $("pStart").value = today();
+    state.createKey = null;
+  }
+
+  $("patientForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = $("patientForm");
+    const submit = form.querySelector('[type="submit"]');
+    const existing = $("editId").value;
+    const phone = $("pPhone").value.trim();
+    const digits = phone.replace(/\D/g, "");
+    if (digits.length < 10 || digits.length > 15) { toast("Enter a valid mobile number with 10 to 15 digits.", true); return; }
+    const body = {
+      name: $("pName").value.trim(),
+      phone,
+      age: $("pAge").value === "" ? null : Number($("pAge").value),
+      gender: $("pGender").value || null,
+      startDate: $("pStart").value || null,
+    };
+    if (state.role !== "staff") body.address = $("pAddress").value.trim() || null;
+    submit.disabled = true;
+    try {
+      let patient;
+      if (existing) patient = (await clinicApi.patch(`/api/patients/${encodeURIComponent(existing)}`, body)).patient;
+      else {
+        state.createKey ||= crypto.randomUUID();
+        patient = (await clinicApi.post("/api/patients", body, { idempotencyKey: state.createKey })).patient;
+      }
+      state.createKey = null;
+      resetPatientForm();
+      await Promise.all([loadPatients({ page: 1 }), loadDashboard()]);
+      switchView("patientsView");
+      toast(existing ? "Patient details updated." : `Patient saved. ID: ${patient.patientId}`);
+    } catch (error) { toast(error.message || "Could not save patient. Your form entries remain available.", true); }
+    finally { submit.disabled = false; }
+  };
+  $("newPatientBtn").onclick = () => { resetPatientForm(); switchView("patientFormView"); };
+  $("cancelPatient").onclick = () => { resetPatientForm(); switchView("patientsView"); };
+
+  async function archive(id) {
+    const patient = state.patients.find((row) => row.patientId === id);
+    if (!patient || !confirm(`Archive ${patient.name} (${patient.patientId})? Clinical and attendance history will be retained.`)) return;
+    try {
+      await clinicApi.post(`/api/patients/${encodeURIComponent(id)}/archive`, {});
+      await Promise.all([loadPatients({ page: state.patientPage }), loadDashboard()]);
+      toast("Patient archived. History remains in the clinic database.");
+    } catch (error) { toast(error.message || "Could not archive patient.", true); }
+  }
+
+  async function getPlans(patientId, force = false, signal = undefined) {
+    if (!force && planCache.has(patientId)) return planCache.get(patientId);
+    const result = await clinicApi.get(`/api/patients/${encodeURIComponent(patientId)}/treatment-plans`, { signal });
+    planCache.set(patientId, result.treatmentPlans);
+    return result.treatmentPlans;
+  }
+
+  function renderPlanHistory() {
+    $("doctorPlanHistory").innerHTML = state.doctorPlans.length
+      ? `<strong>Plan history</strong><ul>${state.doctorPlans.map((plan) => `<li>${esc(plan.setting)} · version ${plan.version} · ${esc(plan.status)} · ${moneyMinor(plan.rateMinor)}</li>`).join("")}</ul>`
+      : "No treatment plan has been recorded for this patient.";
+  }
+
+  function setPlanForm(mode) {
+    const plan = state.doctorPlans.find((entry) => entry.setting === mode && entry.status === "active") || null;
+    state.activeDoctorPlan = plan;
+    $("doctorPrice").value = plan ? String(minorToRupees(plan.rateMinor)) : "";
+    $("doctorNotes").value = plan?.notes || "";
+    const selected = plan?.treatments || [];
+    document.querySelectorAll('[name="doctorTreatment"]').forEach((checkbox) => {
+      checkbox.checked = checkbox.value === "__OTHER__" ? selected.some((item) => item.startsWith("Other:")) : selected.includes(checkbox.value);
+    });
+    $("doctorOtherTreatment").value = selected.filter((item) => ![...document.querySelectorAll('[name="doctorTreatment"]')].some((checkbox) => checkbox.value === item)).join(", ");
+  }
+
+  async function loadDoctorPlan({ resetClinical = false } = {}) {
+    const patientId = $("doctorPatient").value;
+    if (!patientId) {
+      state.doctorPlans = [];
+      state.latestAssessment = null;
+      state.assessments = [];
+      state.assessmentTotal = 0;
+      state.activeDoctorPlan = null;
+      renderPlanHistory();
+      renderAssessmentHistory();
+      return;
+    }
+    try {
+      const [plans, assessments] = await Promise.all([
+        getPlans(patientId, true),
+        clinicApi.get(`/api/patients/${encodeURIComponent(patientId)}/assessments?page=1&pageSize=10`),
+      ]);
+      state.doctorPlans = plans;
+      state.assessments = assessments.assessments;
+      state.assessmentPage = 1;
+      state.assessmentTotal = assessments.total;
+      state.latestAssessment = state.assessments[0] || null;
+      renderPlanHistory();
+      renderAssessmentHistory();
+      const preferred = $("doctorMode").value || plans.find((plan) => plan.status === "active")?.setting || "Inclinic";
+      $("doctorMode").value = preferred;
+      setPlanForm(preferred);
+      if (resetClinical) {
+        const latest = state.latestAssessment || {};
+        $("doctorComplaint").value = latest.chiefComplaint || "";
+        $("doctorHistory").value = latest.medicalHistory || "";
+        $("doctorDiagnosis").value = latest.diagnosis || "";
+        $("doctorAssessment").value = latest.assessment || "";
+      }
+    } catch (error) { toast(error.message || "Clinical details are unavailable.", true); }
+  }
+
+  function renderAssessmentHistory() {
+    const container = $("doctorAssessmentHistory");
+    container.innerHTML = state.assessments.length
+      ? `<strong>Assessment history (${state.assessmentTotal})</strong>${state.assessments.map((item) => `<div class="invbox" style="margin-top:8px"><strong>${esc(dateLabel(item.createdAt?.slice(0, 10)))}</strong><br>Complaint: ${esc(item.chiefComplaint || "—")}<br>Medical history: ${esc(item.medicalHistory || "—")}<br>Diagnosis: ${esc(item.diagnosis || "—")}<br>Assessment: ${esc(item.assessment || "—")}</div>`).join("")}`
+      : "No assessment history has been recorded.";
+    $("olderAssessmentBtn").classList.toggle("hidden", state.assessments.length >= state.assessmentTotal);
+  }
+  $("olderAssessmentBtn").onclick = async () => {
+    const patientId = $("doctorPatient").value;
+    if (!patientId || state.assessments.length >= state.assessmentTotal) return;
+    try {
+      const nextPage = state.assessmentPage + 1;
+      const result = await clinicApi.get(`/api/patients/${encodeURIComponent(patientId)}/assessments?page=${nextPage}&pageSize=10`);
+      state.assessments.push(...result.assessments);
+      state.assessmentPage = nextPage;
+      renderAssessmentHistory();
+    } catch (error) { toast(error.message || "Could not load older assessments.", true); }
   };
 
-  rows.onclick = async (event) => {
-    const button = event.target.closest("[data-disable-staff]");
-    if (!button) return;
-    const email = button.dataset.disableStaff;
-    if (!confirm(`Remove clinic access for ${email}?`)) return;
+  function renderTreatmentOptions() {
+    $("doctorTreatmentOptions").innerHTML = treatmentCatalog.map((group, index) =>
+      `<details class="treatment-group" ${index === 0 ? "open" : ""}><summary>${esc(group.category)}</summary><div class="checks">${group.items.map(([label]) => {
+        const value = `${group.category} — ${label}`;
+        return `<label class="check treatment-option"><input type="checkbox" name="doctorTreatment" value="${esc(value)}"><span>${esc(label)}</span></label>`;
+      }).join("")}</div></details>`).join("");
+  }
+  renderTreatmentOptions();
+  $("doctorPatient").onchange = () => loadDoctorPlan({ resetClinical: true });
+  $("doctorMode").onchange = () => setPlanForm($("doctorMode").value);
+
+  function checkedTreatments() {
+    const selected = [...document.querySelectorAll('[name="doctorTreatment"]:checked')].map((checkbox) => checkbox.value).filter((value) => value !== "__OTHER__");
+    const additional = $("doctorOtherTreatment").value.split(",").map((name) => name.trim()).filter(Boolean).map((name) => `Other: ${name}`);
+    return [...selected, ...additional];
+  }
+
+  $("doctorForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const button = $("doctorForm").querySelector('[type="submit"]');
+    const patientId = $("doctorPatient").value;
+    const setting = $("doctorMode").value;
+    const rate = $("doctorPrice").value;
+    if (!patientId || !setting || rate === "") { toast("Choose a patient, setting, and rate.", true); return; }
+    let rateMinor;
+    try { rateMinor = rupeesToMinor(rate); } catch (error) { toast(error.message, true); return; }
+    const treatments = checkedTreatments();
+    const otherSelected = document.querySelector('[name="doctorTreatment"][value="__OTHER__"]')?.checked;
+    if (otherSelected && !$("doctorOtherTreatment").value.trim()) { toast("Enter the other treatment type.", true); return; }
+    const notes = $("doctorNotes").value.trim();
+    const previous = state.doctorPlans.find((plan) => plan.setting === setting && plan.status === "active");
+    const baselineTreatments = [...(previous?.treatments || [])].sort();
+    const nextTreatments = [...treatments].sort();
+    const planChanged = !previous || previous.rateMinor !== rateMinor || previous.notes !== notes || JSON.stringify(baselineTreatments) !== JSON.stringify(nextTreatments);
+    const assessment = {
+      chiefComplaint: $("doctorComplaint").value.trim(),
+      medicalHistory: $("doctorHistory").value.trim(),
+      diagnosis: $("doctorDiagnosis").value.trim(),
+      assessment: $("doctorAssessment").value.trim(),
+    };
+    const hasAssessment = Object.values(assessment).some(Boolean);
+    const latest = state.latestAssessment || {};
+    const assessmentChanged = hasAssessment && (
+      assessment.chiefComplaint !== (latest.chiefComplaint || "") || assessment.medicalHistory !== (latest.medicalHistory || "") ||
+      assessment.diagnosis !== (latest.diagnosis || "") || assessment.assessment !== (latest.assessment || "")
+    );
     button.disabled = true;
     try {
-      await api("/api/staff?email=" + encodeURIComponent(email), { method: "DELETE" });
-      showMessage("Clinic access removed.");
-      await loadStaff();
-    } catch (error) {
-      button.disabled = false;
-      showMessage(error.message || "Could not remove staff access.", true);
-    }
+      if (planChanged) {
+        await clinicApi.post(`/api/patients/${encodeURIComponent(patientId)}/treatment-plans`, { setting, rateMinor, currency: "INR", notes: notes || null, treatments });
+        planCache.delete(patientId);
+        state.doctorPlans = await getPlans(patientId, true);
+        renderPlanHistory();
+      }
+      if (assessmentChanged) {
+        const savedAssessment = await clinicApi.post(`/api/patients/${encodeURIComponent(patientId)}/assessments`, assessment);
+        state.latestAssessment = savedAssessment.assessment;
+        state.assessments.unshift(savedAssessment.assessment);
+        state.assessmentTotal += 1;
+        renderAssessmentHistory();
+      }
+      await loadDoctorPlan();
+      await Promise.all([loadPatients({ page: state.patientPage }), loadDashboard()]);
+      toast(planChanged || assessmentChanged ? "Doctor details saved as new clinical history." : "No changes to save.");
+    } catch (error) { toast(error.message || "Could not save doctor details. Your entries remain available.", true); }
+    finally { button.disabled = false; }
   };
+
+  async function loadAttendancePlan() {
+    if (!state.role || state.role === "staff") { $("vFee").value = ""; return null; }
+    const patientId = $("vPatient").value;
+    const setting = $("vSetting").value;
+    if (!patientId || !setting) { $("vFee").value = ""; return null; }
+    try {
+      const plans = await getPlans(patientId);
+      const plan = plans.find((entry) => entry.setting === setting && entry.status === "active") || null;
+      state.attendancePlan = plan;
+      $("vFee").value = plan ? String(minorToRupees(plan.rateMinor)) : "0.00";
+      return plan;
+    } catch (error) { toast(error.message || "Could not load the active rate.", true); return null; }
+  }
+
+  $("vPatient").onchange = async () => {
+    const patient = state.patients.find((entry) => entry.patientId === $("vPatient").value);
+    $("vDate").min = patient?.startDate || "";
+    $("vDate").max = today();
+    if (patient?.activeSettings?.length && !patient.activeSettings.includes($("vSetting").value)) $("vSetting").value = patient.activeSettings[0];
+    await loadAttendancePlan();
+  };
+  $("vSetting").onchange = loadAttendancePlan;
+  $("visitForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const patientId = $("vPatient").value;
+    const patient = state.patients.find((entry) => entry.patientId === patientId);
+    const sessionDate = $("vDate").value;
+    const setting = $("vSetting").value;
+    const attendance = $("vStatus").value;
+    if (!patientId || !patient) { toast("Choose a patient on this page. Use patient search to find them.", true); return; }
+    if (!sessionDate || !setting || !attendance) { toast("Choose a date, setting, and attendance.", true); return; }
+    if (sessionDate < (patient.startDate || "")) { toast("Session date cannot be before registration.", true); return; }
+    if (sessionDate > today()) { toast("Future dates cannot be recorded.", true); return; }
+    const body = { sessionDate, setting, attendance };
+    if (state.role !== "staff") {
+      const rawRate = $("vFee").value || "0";
+      try { body.feeMinor = attendance === "Completed" ? rupeesToMinor(rawRate) : 0; }
+      catch (error) { toast(error.message, true); return; }
+      const plan = state.attendancePlan;
+      if (plan?.setting === setting) body.planId = plan.planId;
+      body.notes = $("vComment").value.trim() || null;
+      body.treatments = $("vTreatments").value.split(",").map((entry) => entry.trim()).filter(Boolean);
+    }
+    const button = $("visitForm").querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      await clinicApi.post(`/api/patients/${encodeURIComponent(patientId)}/sessions`, body);
+      $("vStatus").value = "";
+      $("vComment").value = "";
+      $("vTreatments").value = "";
+      $("vDate").value = today();
+      await Promise.all([loadSessions({ page: 1 }), loadDashboard(), loadPatients({ page: state.patientPage })]);
+      toast(attendance === "Absent" ? "Absence recorded." : attendance === "Cancelled" ? "Session cancellation recorded." : "Session recorded.");
+    } catch (error) { toast(error.message || "Could not save session. Your entries remain available.", true); }
+    finally { button.disabled = false; }
+  };
+  $("vDate").value = today();
+
+  async function changeAttendance(id, attendance) {
+    const session = state.sessions.find((entry) => entry.sessionId === id);
+    if (!session || !confirm(`Mark this ${session.sessionDate} session as ${attendance.toLowerCase()}?`)) return;
+    try {
+      await clinicApi.patch(`/api/sessions/${encodeURIComponent(id)}`, { attendance, expectedUpdatedAt: session.updatedAt });
+      await Promise.all([loadSessions({ page: state.sessionPage }), loadDashboard(), loadPatients({ page: state.patientPage })]);
+      toast("Session attendance updated.");
+    } catch (error) { toast(error.message || "Could not update attendance.", true); }
+  }
+
+  async function editSessionNote(id) {
+    const session = state.sessions.find((entry) => entry.sessionId === id);
+    if (!session) return;
+    const notes = prompt("Update session comment:", session.notes || "");
+    if (notes === null) return;
+    try {
+      await clinicApi.patch(`/api/sessions/${encodeURIComponent(id)}`, { notes, expectedUpdatedAt: session.updatedAt });
+      await loadSessions({ page: state.sessionPage });
+      toast("Session correction saved.");
+    } catch (error) { toast(error.message || "Could not update session.", true); }
+  }
+
+  async function loadAllPatientSessions(patientId, signal) {
+    const result = [];
+    let page = 1;
+    let total = 0;
+    do {
+      const response = await clinicApi.get(`/api/patients/${encodeURIComponent(patientId)}/sessions?page=${page}&pageSize=100`, { signal });
+      result.push(...response.sessions);
+      total = response.total;
+      page++;
+    } while (result.length < total);
+    return result;
+  }
+
+  async function selectInvoicePatient(id) {
+    if (state.role === "staff") { toast("Visit statements are available to administrators and doctors only.", true); return; }
+    patientOptions($("invoicePatient"), id);
+    $("invoicePatient").value = id;
+    switchView("invoiceView");
+  }
+
+  async function renderInvoice() {
+    state.invoiceController?.abort();
+    const controller = new AbortController();
+    state.invoiceController = controller;
+    const id = $("invoicePatient").value;
+    if (!id || state.role === "staff") {
+      $("invoiceContent").innerHTML = '<div class="empty">Choose a patient to prepare a visit statement.</div>';
+      state.invoice = null;
+      return;
+    }
+    $("invoiceContent").innerHTML = '<div class="empty">Loading visit history…</div>';
+    try {
+      const [patientResult, sessions, plans, assessmentResult] = await Promise.all([
+        clinicApi.get(`/api/patients/${encodeURIComponent(id)}`, { signal: controller.signal }),
+        loadAllPatientSessions(id, controller.signal),
+        getPlans(id, false, controller.signal),
+        clinicApi.get(`/api/patients/${encodeURIComponent(id)}/assessments?page=1&pageSize=1`, { signal: controller.signal }),
+      ]);
+      state.invoice = { patient: patientResult.patient, sessions, plans, assessment: assessmentResult.assessments[0] || null };
+      const { patient, assessment } = state.invoice;
+      const completed = sessions.filter((session) => session.attendance === "Completed");
+      const charges = completed.reduce((sum, session) => sum + Number(session.feeMinor || 0), 0);
+      const planSummary = ["Inclinic", "HomeVisit"].map((setting) => {
+        const plan = plans.find((item) => item.setting === setting && item.status === "active");
+        return `<p><strong>${setting === "HomeVisit" ? "Home visit" : "In clinic"} rate:</strong> ${plan ? moneyMinor(plan.rateMinor) : "Not set"}</p>`;
+      }).join("");
+      const rows = sessions.map((session) => `<tr><td>${esc(dateLabel(session.sessionDate))}</td><td>${esc(session.setting)}</td><td>${statusLabel(session.attendance)}</td><td>${esc((session.treatments || []).join(", ") || "—")}</td><td>${esc(session.notes || "—")}</td><td>${session.attendance === "Completed" ? moneyMinor(session.feeMinor) : money(0)}</td></tr>`).join("");
+      $("invoiceContent").innerHTML = `<div class="invoice-head"><div><h1>${esc($("clinicName").value || "Sita Physiotherapy Clinic")}</h1><div class="muted">Physiotherapy · Visit charge statement</div></div><div style="text-align:right"><strong>STATEMENT</strong><br><span class="muted">Generated ${esc(dateLabel(today()))}</span></div></div><div class="inv-details"><div class="invbox"><strong>Patient</strong><br>${esc(patient.name)}<br><span class="muted">Patient ID: ${esc(patient.patientId)}</span></div><div class="invbox"><strong>Contact &amp; address</strong><br>${esc(patient.phone || "—")}<br>${esc(patient.address || "—")}</div><div><strong>Age / gender:</strong> ${esc(patient.age ?? "—")} / ${esc(patient.gender || "—")}<br><strong>Registered:</strong> ${esc(patient.startDate || "—")}</div><div><strong>Diagnosis:</strong> ${esc(assessment?.diagnosis || "—")}<br><strong>Assessment:</strong> ${esc(assessment?.assessment || "—")}</div></div>${planSummary}<div class="table-wrap"><table><thead><tr><th>Date</th><th>Setting</th><th>Attendance</th><th>Actual treatments</th><th>Session comments</th><th>Visit charge</th></tr></thead><tbody>${rows || noRecords("No sessions recorded.", 6)}</tbody></table></div><div class="invbox" style="text-align:right;margin-top:16px"><strong>Completed visit charges: ${moneyMinor(charges)}</strong><p class="fine">This is a visit-charge statement, not a receipt or record of payments received.</p></div>`;
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      $("invoiceContent").innerHTML = `<div class="empty">${esc(error.message || "Could not load this statement.")}</div>`;
+    }
+  }
+  $("invoicePatient").onchange = renderInvoice;
+  $("clinicName").oninput = () => {
+    const title = $("invoiceContent").querySelector(".invoice-head h1");
+    if (title) title.textContent = $("clinicName").value || "Sita Physiotherapy Clinic";
+  };
+  $("printInvoice").onclick = () => { if (!state.invoice) return toast("Choose a patient first.", true); window.print(); };
+  $("shareInvoice").onclick = async () => {
+    if (!state.invoice) return toast("Choose a patient first.", true);
+    const { patient, sessions } = state.invoice;
+    const total = sessions.filter((session) => session.attendance === "Completed").reduce((sum, session) => sum + Number(session.feeMinor || 0), 0);
+    const text = `${$("clinicName").value || "Sita Physiotherapy Clinic"} visit charge statement for ${patient.name} (${patient.patientId})\nCompleted sessions: ${sessions.filter((session) => session.attendance === "Completed").length}\nVisit charges: ${moneyMinor(total)}\nNot a payment receipt.`;
+    try {
+      if (navigator.share) await navigator.share({ title: `Visit statement · ${patient.name}`, text });
+      else if (navigator.clipboard) { await navigator.clipboard.writeText(text); toast("Statement summary copied."); }
+      else toast("Sharing is not supported in this browser.");
+    } catch (error) { if (error.name !== "AbortError") toast("Unable to share this statement.", true); }
+  };
+
+  function renderAdminPatients() {
+    if (state.role !== "admin") return;
+    $("adminPatientRows").innerHTML = state.patients.length ? state.patients.map((patient) => `<tr><td>${esc(patient.name)}</td><td>${esc(patient.patientId)}</td><td>${esc(patient.phone || "—")}</td><td>${esc(patient.startDate || "—")}</td><td>${Number(patient.sessionSummary?.total || 0)}</td><td><button class="btn small danger" data-admin-archive="${esc(patient.patientId)}">Archive</button></td></tr>`).join("") : noRecords("No patient records on this page.", 6);
+    $("adminPatientRows").querySelectorAll("[data-admin-archive]").forEach((button) => button.onclick = () => archive(button.dataset.adminArchive));
+  }
+
+  async function loadStaff() {
+    const result = await clinicApi.get("/api/staff");
+    $("staffRows").innerHTML = result.staff.length ? result.staff.map((person) => `<tr><td>${esc(person.full_name)}</td><td>${esc(person.email)}</td><td>${esc(person.role)}</td><td>${person.accessBlocked ? "Access blocked · verify Sheet status" : person.active ? "Active" : "Inactive"}</td><td>${esc(person.created_at || "—")}</td><td>${person.active && person.role !== "admin" ? person.clinicAccess || person.accessBlocked ? `<button class="btn small danger" type="button" data-disable-staff="${esc(person.email)}">${person.accessBlocked ? "Retry deactivation" : "Deactivate account"}</button>` : `<button class="btn small" type="button" data-grant-membership="${esc(person.email)}">Grant clinic access</button>` : "—"}</td></tr>`).join("") : noRecords("No staff accounts registered.", 6);
+  }
+
+  async function bootstrap() {
+    try {
+      const current = await clinicApi.get("/api/me");
+      state.role = current.role;
+      if (! ["admin", "doctor", "staff"].includes(state.role)) throw new ClinicApiError(403, "Your account role is not recognized.");
+      const isClinical = state.role !== "staff";
+      document.querySelector('.tab[data-view="doctorView"]').classList.toggle("hidden", !isClinical);
+      $("doctorView").classList.toggle("hidden", !isClinical);
+      document.querySelector('.tab[data-view="invoiceView"]').classList.toggle("hidden", !isClinical);
+      if ($("adminView")) document.querySelector('.tab[data-view="adminView"]').classList.toggle("hidden", state.role !== "admin");
+      $("exportBtn").classList.toggle("hidden", state.role !== "admin");
+      $("vClinicalFields").classList.toggle("hidden", !isClinical);
+      $("vFeeField").classList.toggle("hidden", !isClinical);
+      $("detailInvoice").classList.toggle("hidden", !isClinical);
+      await Promise.all([loadDashboard(), loadPatients({ page: 1 })]);
+      if (state.role === "admin") await loadStaff();
+    } catch (error) {
+      if (error.status === 401) return;
+      clearPrivateState();
+      toast(error.message || "This account does not have an active clinic membership.", true);
+      document.querySelector("main").insertAdjacentHTML("afterbegin", '<div class="notice error" role="alert">Patient workspace access is unavailable for this account. Contact a clinic administrator to link your active staff account to one clinic.</div>');
+    }
+  }
+
+  $("staffRegisterForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    $("staffMessage").textContent = "Registering staff…";
+    try {
+      await clinicApi.post("/api/staff", {
+        fullName: $("staffFullName").value.trim(),
+        email: $("staffEmail").value.trim(),
+        mobile: $("staffMobile").value.trim(),
+        role: $("staffRole").value,
+      });
+      form.reset();
+      $("staffMessage").textContent = "Staff account added to the staff register.";
+      await loadStaff();
+    } catch (error) { $("staffMessage").textContent = error.message || "Could not register staff."; }
+    finally { button.disabled = false; }
+  };
+  $("staffRows").onclick = async (event) => {
+    const button = event.target.closest("[data-disable-staff], [data-grant-membership]");
+    if (!button) return;
+    const email = button.dataset.disableStaff || button.dataset.grantMembership;
+    const granting = Boolean(button.dataset.grantMembership);
+    if (!confirm(granting ? `Grant this active staff account access to the Sita clinic?` : `Deactivate ${email}? Their sessions will be invalidated.`)) return;
+    button.disabled = true;
+    try {
+      if (granting) await clinicApi.post("/api/staff/membership", { email });
+      else await clinicApi.delete(`/api/staff?email=${encodeURIComponent(email)}`);
+      $("staffMessage").textContent = granting ? "Clinic access granted." : "Staff account deactivated.";
+      await loadStaff();
+    } catch (error) { button.disabled = false; $("staffMessage").textContent = error.message || "Could not remove staff access."; }
+  };
+
+  function download(blob, filename) {
+    const anchor = document.createElement("a");
+    anchor.href = URL.createObjectURL(blob);
+    anchor.download = filename;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
+  }
+
+  // This legacy export is explicit, admin-only, and read-only. Normal app flow
+  // never reads or writes the old browser key and never falls back to it.
+  $("exportBtn").onclick = () => {
+    if (state.role !== "admin") return;
+    if (!confirm("Export the old browser-only patient and visit data for migration review? This does not upload, alter, or delete it.")) return;
+    try {
+      const legacy = localStorage.getItem("sitaPhysioClinic.v1");
+      if (!legacy) return toast("No legacy browser data was found.");
+      const parsed = JSON.parse(legacy);
+      if (!Array.isArray(parsed.patients) || !Array.isArray(parsed.visits)) throw new Error("invalid legacy data");
+      download(new Blob([legacy], { type: "application/json" }), `Sita_Legacy_Migration_Export_${today()}.json`);
+      toast("Legacy data exported. The browser copy was left unchanged.");
+    } catch { toast("The legacy browser data could not be read. It was not changed.", true); }
+  };
+
+  bootstrap();
 })();

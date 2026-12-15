@@ -7,6 +7,7 @@ const outputDir = resolve(projectRoot, "dist");
 if (dirname(outputDir) !== projectRoot) throw new Error("Unsafe deployment output path");
 
 const assets = [
+  "_headers",
   "index.html",
   "css/style.css",
   "js/script.js",
@@ -20,6 +21,7 @@ const assets = [
   "staff-login/login.js",
   "clinic/index.html",
   "clinic/clinic.js",
+  "clinic/clinic-api.js",
 ];
 
 await rm(outputDir, { recursive: true, force: true });

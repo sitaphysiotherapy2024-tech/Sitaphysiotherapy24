@@ -47,13 +47,18 @@ export async function onRequestPost(context, dependencies = {}) {
       await syncStaffCache(env, email, null, now);
       return invalidCode();
     }
-    await syncStaffCache(env, email, user, now);
+    const cache = await syncStaffCache(env, email, user, now, { source: "google_sheets" });
+    if (!cache.active) return invalidCode();
 
     const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
     const expiresAt = now + 28800;
-    await env.DB.prepare(
-      "INSERT INTO staff_sessions (token_hash, email, expires_at) VALUES (?, ?, ?)",
-    ).bind(await hmac(token, env.SESSION_SECRET), user.email, expiresAt).run();
+    const session = await env.DB.prepare(`INSERT INTO staff_sessions (token_hash, email, expires_at)
+      SELECT ?, ?, ?
+      WHERE EXISTS (SELECT 1 FROM staff_members WHERE email = ? COLLATE NOCASE AND active = 1 AND role = ?)
+        AND NOT EXISTS (SELECT 1 FROM staff_access_overrides WHERE email = ? COLLATE NOCASE AND forced_inactive = 1)
+      RETURNING token_hash`)
+      .bind(await hmac(token, env.SESSION_SECRET), user.email, expiresAt, user.email, user.role, user.email).first();
+    if (!session) return invalidCode();
     return Response.json({ ok: true, redirect: "/clinic/" }, {
       headers: { "Set-Cookie": sessionCookie(token), "Cache-Control": "no-store" },
     });

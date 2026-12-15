@@ -28,3 +28,34 @@ JenkinsAndGitHub_Credential.txt
 credentials.json
 google-service-account*.json
 *-service-account*.json
+service-account*.json
+*service-account*.json
+secrets/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Local databases and backups (keep source migrations tracked)
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+backups/
+
+# Test and coverage output
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+
+# Temporary/editor backup files
+*.bak
+*.orig
+*.swp
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*

@@ -1,33 +1,32 @@
 import { hmac } from "./_shared/auth.js";
 import { deferStaffSync, claimStaffSync, syncStaffCache } from "./_shared/staff-cache.js";
 import { findSheetUser } from "./_shared/google-sheet.js";
+import { applySecurityHeaders } from "./_shared/security-headers.js";
 
 const CACHE_REFRESH_AFTER = 300;
 const CACHE_MAX_AGE = 600;
 
 function response(request, status, message) {
   const isApi = new URL(request.url).pathname.startsWith("/api/");
-  return new Response(isApi ? JSON.stringify({ error: message }) : message, {
+  return applySecurityHeaders(new Response(isApi ? JSON.stringify({ error: message }) : message, {
     status,
     headers: {
       "Content-Type": isApi ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
     },
-  });
+  }), { noStore: true });
 }
 
 function loginRedirect(request) {
-  return new Response(null, {
+  return applySecurityHeaders(new Response(null, {
     status: 302,
     headers: { Location: new URL("/staff-login/", request.url), "Cache-Control": "no-store" },
-  });
+  }), { noStore: true });
 }
 
 async function withNoStore(response) {
-  const headers = new Headers(response.headers);
-  headers.set("Cache-Control", "no-store");
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  return applySecurityHeaders(response, { noStore: true });
 }
 
 export async function onRequest(context, dependencies = {}) {
@@ -35,7 +34,7 @@ export async function onRequest(context, dependencies = {}) {
   const now = dependencies.now ?? Math.floor(Date.now() / 1000);
   const { pathname } = new URL(context.request.url);
   if (["/api/auth/request", "/api/auth/verify", "/api/auth/logout"].includes(pathname)) {
-    return context.next();
+    return applySecurityHeaders(await context.next(), { noStore: true });
   }
 
   const protectedPath = pathname === "/clinic" || pathname.startsWith("/clinic/") || pathname === "/api" || pathname.startsWith("/api/");

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outputDir = resolve(projectRoot, "dist");
 const expectedAssets = [
+  "_headers",
   "index.html",
   "css/style.css",
   "js/script.js",
@@ -18,6 +19,7 @@ const expectedAssets = [
   "staff-login/login.js",
   "clinic/index.html",
   "clinic/clinic.js",
+  "clinic/clinic-api.js",
 ];
 const expected = new Set(expectedAssets);
 const expectedDirectories = new Set(["css", "js", "images", "staff-login", "clinic"]);
@@ -53,7 +55,7 @@ async function collect(directory, parent = "") {
     } else if (info.isFile()) {
       if (!expected.has(rel)) failures.push(`${rel}: unexpected deployment file`);
       else if (info.size === 0) failures.push(`${rel}: required asset is empty`);
-      if (textExtensions.has(extname(entry.name).toLowerCase())) {
+      if (rel === "_headers" || textExtensions.has(extname(entry.name).toLowerCase())) {
         const contents = await readFile(fullPath, "utf8");
         for (const name of secretNames) {
           if (contents.includes(name)) failures.push(`${rel}: contains a configured secret or environment-variable name`);
@@ -92,6 +94,16 @@ const requiredFunctions = [
   "functions/api/auth/logout.js",
   "functions/api/me.js",
   "functions/api/staff.js",
+  "functions/api/staff/membership.js",
+  "functions/api/dashboard.js",
+  "functions/api/sessions.js",
+  "functions/api/patients.js",
+  "functions/api/patients/[id].js",
+  "functions/api/patients/[id]/assessments.js",
+  "functions/api/patients/[id]/treatment-plans.js",
+  "functions/api/patients/[id]/sessions.js",
+  "functions/api/patients/[id]/archive.js",
+  "functions/api/sessions/[id].js",
 ];
 for (const file of requiredFunctions) {
   try {
