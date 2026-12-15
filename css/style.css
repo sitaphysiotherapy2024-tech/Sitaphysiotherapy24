@@ -513,6 +513,7 @@ details.treatment-group .checks {
 .other-photo { background-position: right bottom; }
 .therapy-copy { padding: 20px; }
 .treatment-subhead { margin: 30px 0 14px; color: #173f38; }
+.treatment-subhead[id] { scroll-margin-top: 112px; }
 .electrotherapy-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .modality-card { overflow: hidden; border: 1px solid #e4ebe5; border-radius: 14px; background: #fff; box-shadow: 0 8px 24px #193d350d; }
 .modality-photo { aspect-ratio: 1; background-image: url('../images/electrotherapy-types.png'); background-repeat: no-repeat; background-size: 300% 400%; }
@@ -529,6 +530,25 @@ details.treatment-group .checks {
 .modality-10 { background-position: 0 100%; }
 .modality-11 { background-position: 50% 100%; }
 .modality-12 { background-position: 100% 100%; }
+.manual-modality { background-image: url('../images/manual-therapy-types.png'); background-size: 300% 400%; }
+.exercise-modality { background-image: url('../images/exercise-therapy-types.png'); background-size: 400% 400%; }
+.other-modality { background-image: url('../images/other-therapy-types.png'); background-size: 400% 400%; }
+.exercise-modality.modality-1, .other-modality.modality-1 { background-position: 0 0; }
+.exercise-modality.modality-2, .other-modality.modality-2 { background-position: 33.333% 0; }
+.exercise-modality.modality-3, .other-modality.modality-3 { background-position: 66.667% 0; }
+.exercise-modality.modality-4, .other-modality.modality-4 { background-position: 100% 0; }
+.exercise-modality.modality-5, .other-modality.modality-5 { background-position: 0 33.333%; }
+.exercise-modality.modality-6, .other-modality.modality-6 { background-position: 33.333% 33.333%; }
+.exercise-modality.modality-7, .other-modality.modality-7 { background-position: 66.667% 33.333%; }
+.exercise-modality.modality-8, .other-modality.modality-8 { background-position: 100% 33.333%; }
+.exercise-modality.modality-9, .other-modality.modality-9 { background-position: 0 66.667%; }
+.exercise-modality.modality-10, .other-modality.modality-10 { background-position: 33.333% 66.667%; }
+.exercise-modality.modality-11, .other-modality.modality-11 { background-position: 66.667% 66.667%; }
+.exercise-modality.modality-12, .other-modality.modality-12 { background-position: 100% 66.667%; }
+.exercise-modality.modality-13, .other-modality.modality-13 { background-position: 0 100%; }
+.exercise-modality.modality-14 { background-position: 33.333% 100%; }
+.exercise-modality.modality-15 { background-position: 66.667% 100%; }
+.exercise-modality.modality-16 { background-position: 100% 100%; }
 .publinks a,
 .public a {
   color: inherit;
