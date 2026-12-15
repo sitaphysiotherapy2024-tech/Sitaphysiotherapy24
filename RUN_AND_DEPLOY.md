@@ -7,13 +7,13 @@
 - `clinic/`: protected clinic workspace and administrator staff controls.
 - `functions/`: Cloudflare Pages Functions for OTP, sessions, staff authorization, and Google Sheets access.
 - `migrations/`: D1 schema for the staff cache, OTP challenges, and sessions.
-- `wrangler.jsonc`: Pages deployment, D1 binding, Google Sheet ID, and sender address.
+- `wrangler.jsonc`: Pages deployment, D1 binding, Google Sheet ID, and the configured Google Apps Script Web App URL.
 
-The Google Sheet is the clinic staff directory. D1 stores short-lived hashed OTP challenges and sessions, and mirrors authorized staff for fast checks on every protected page/API request. OTP codes are never written to the Sheet or saved in browser storage. OTP email is sent through Resend.
+The Google Sheet is the clinic staff directory. D1 stores hashed OTP challenges, per-email request limits, staff authorization cache entries, and sessions. OTP codes are never written to the Sheet or saved in browser storage. Cloudflare Pages Functions generate OTPs and ask the configured Google Apps Script Web App to send them with `MailApp`.
 
 ## No-cost starting setup
 
-You do not need to buy a Cloudflare Workers subscription just to start with this design. Cloudflare currently includes Workers Free, D1 Free, and Pages Functions within daily quotas. D1 Free includes up to 5 million rows read per day, 100,000 rows written per day, and 5 GB total database storage. If a free daily limit is reached, D1 requests fail until the quota resets; Cloudflare does not automatically upgrade the account. Resend Free currently includes 3,000 emails per month with a 100-email daily limit. Check the providers’ pricing pages before launch because plan limits can change.
+The application uses Cloudflare Pages Functions and D1 quotas. Review the current Cloudflare plan and quota details before launch because provider limits can change.
 
 The app uses D1 only for OTP/session security state, not patient records. You can stay on free plans while usage fits the included quotas and move to paid capacity later if traffic grows.
 
@@ -41,11 +41,11 @@ The app uses D1 only for OTP/session security state, not patient records. You ca
 
 Google documents direct sharing of a specific Workspace file with a service account; the service account does not need broad Google account access. Keep the downloaded JSON key private and out of Git.
 
-## 3. Configure email OTP
+## 3. Configure email OTP delivery
 
-1. Create a Resend account and verify a sender domain you control.
-2. Set `OTP_FROM_EMAIL` in `wrangler.jsonc` to a sender on that verified domain, for example `Sita Clinic <signin@yourdomain.in>`.
-3. Keep the Resend API key private. The Worker sends codes using Resend’s email API.
+The configured `GOOGLE_APPS_SCRIPT_URL` is the deployed Apps Script Web App endpoint. Keep that URL unchanged unless you intentionally deploy a replacement. The Apps Script must validate the shared secret, recipient address, and six-digit code, then send through `MailApp.sendEmail()` and return JSON with `ok: true` or `success: true` only after delivery succeeds.
+
+Set `CLINIC_SHARED_SECRET` as an encrypted Cloudflare Pages secret and in the Apps Script properties. Use the same randomly generated value in both locations. Never put it in `wrangler.jsonc`, frontend files, or source control. Cloudflare sends `{ "secret", "to", "otp" }` over HTTPS; Apps Script must not log the request body or OTP.
 
 ## 4. Configure Cloudflare Pages and D1
 
@@ -69,12 +69,12 @@ Set these as Cloudflare Pages secrets. Wrangler prompts for each value; never co
 ```powershell
 npx wrangler pages secret put GOOGLE_SERVICE_ACCOUNT_EMAIL --project-name sita-physiotherapy-clinic
 npx wrangler pages secret put GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY --project-name sita-physiotherapy-clinic
-npx wrangler pages secret put RESEND_API_KEY --project-name sita-physiotherapy-clinic
+npx wrangler pages secret put CLINIC_SHARED_SECRET --project-name sita-physiotherapy-clinic
 npx wrangler pages secret put OTP_SECRET --project-name sita-physiotherapy-clinic
 npx wrangler pages secret put SESSION_SECRET --project-name sita-physiotherapy-clinic
 ```
 
-Use a cryptographically random value of at least 32 bytes for each of `OTP_SECRET` and `SESSION_SECRET`; use different values. The private key value is the PEM `private_key` field from the Google service-account JSON, including its BEGIN/END lines.
+Use a cryptographically random value of at least 32 bytes for each of `CLINIC_SHARED_SECRET`, `OTP_SECRET`, and `SESSION_SECRET`; use different values. The private key value is the PEM `private_key` field from the Google service-account JSON, including its BEGIN/END lines. Do not put any of these secrets in `wrangler.jsonc`.
 
 The existing Cloudflare Access application for `/clinic*` or `/api/*` must be removed or its path rules disabled, because this application now performs its own email OTP flow. Keep the public homepage outside any sign-in rule.
 
@@ -89,12 +89,16 @@ npx wrangler pages deploy . --project-name sita-physiotherapy-clinic
 1. Open the public homepage and choose **Clinic staff** or **Clinic staff sign in**. Both lead to `/staff-login/`.
 2. Enter the administrator email from the `Users` sheet. The Worker checks that the account is active, emails a six-digit code, and accepts at most five verification attempts. Codes expire after 10 minutes; requests are limited to one per email per minute.
 3. After signing in, use **Administrator → Manage staff access** to add doctors and clinic staff. The app writes their role and status to the `Users` sheet.
-4. Deactivate an account from the same administrator screen. Its D1 access is disabled and future OTP requests are refused.
+4. Deactivate an account from the same administrator screen. D1 sessions are invalidated and future OTP requests are refused.
 5. Verify that an unregistered email receives no code and cannot open `/clinic/`.
 
 Only an administrator can add or deactivate staff through the app. Protect the Sheet itself with Google Drive sharing permissions; people with direct Sheet edit access can change its contents outside the app.
 
-## Local preview
+## Staff directory synchronization
+
+Google Sheets remains the source of truth for account status and role. D1 caches each staff entry and synchronizes it at sign-in and at most once every five minutes during authenticated activity, using a D1 lease to avoid duplicate Sheets reads. If Sheets is unavailable, cached authorization is tolerated for up to ten minutes from the last successful sync; after that, protected requests fail closed. A direct Sheet deactivation or role change is therefore applied within the synchronization window rather than being ignored indefinitely. Admin changes through the clinic workspace update both the Sheet and D1 immediately.
+
+## Local preview and authentication testing
 
 To preview only the public homepage without Cloudflare services:
 
@@ -102,7 +106,14 @@ To preview only the public homepage without Cloudflare services:
 py -m http.server 8000
 ```
 
-Open `http://localhost:8000`. This static preview does not run Functions, Google Sheets access, OTP, or the protected clinic page. To exercise those locally, configure Wrangler’s local D1 and `.dev.vars` with test credentials, then use `npx wrangler pages dev .`.
+Open `http://localhost:8000`. This static preview does not run Functions, Google Sheets access, OTP, or the protected clinic page. To exercise authentication locally:
+
+1. Create an ignored `.dev.vars` file in the repository root. Include `GOOGLE_APPS_SCRIPT_URL` (copy the existing configured URL without changing it), `CLINIC_SHARED_SECRET`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`, `OTP_SECRET`, and `SESSION_SECRET`. Use test credentials and keep the file out of Git.
+2. Ensure `GOOGLE_SHEET_ID` points to a non-production test Sheet if using real Google services.
+3. Apply additive migrations only to Wrangler's local D1: `npx wrangler d1 migrations apply sita-clinic-auth --local`.
+4. Start Pages Functions locally with `npx wrangler pages dev .` and open the local staff sign-in page.
+
+Do not use production patient data or production D1 for local tests. The automated test suite can run with `node --experimental-default-type=module --test tests/*.test.js` and does not require provider credentials.
 
 ## Current patient-data limitation
 

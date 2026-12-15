@@ -13,7 +13,7 @@
     }
   ],
   "vars": {
-    "GOOGLE_SHEET_ID": "REPLACE_WITH_GOOGLE_SHEET_ID",
-    "OTP_FROM_EMAIL": "Sita Clinic <signin@your-verified-domain.com>"
+    "GOOGLE_APPS_SCRIPT_URL": "https://script.google.com/macros/s/AKfycbwaa3GypXQgPm2B6GR6XwTgHO64qTQOt4DT5wgMy_jZJUHZ2jwEyfTFxH5cTwNmcPLa/exec",
+    "GOOGLE_SHEET_ID": "REPLACE_WITH_GOOGLE_SHEET_ID"
   }
 }

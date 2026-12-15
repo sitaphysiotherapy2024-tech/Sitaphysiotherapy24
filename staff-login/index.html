@@ -35,6 +35,8 @@
       <label for="otpCode">Six-digit email code</label>
       <input id="otpCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000">
       <button class="pubbtn" type="submit">Verify code and continue</button>
+      <button class="pubbtn alt" id="resendCodeButton" type="button" hidden disabled>Resend code</button>
+      <p id="otpCountdown" class="login-message" aria-live="polite"></p>
     </form>
     <p class="login-message" id="loginMessage" role="status" aria-live="polite"></p>
     <a class="login-back" href="/">← Back to clinic website</a>

@@ -1,4 +1,9 @@
 import { hmac } from "./_shared/auth.js";
+import { deferStaffSync, claimStaffSync, syncStaffCache } from "./_shared/staff-cache.js";
+import { findSheetUser } from "./_shared/google-sheet.js";
+
+const CACHE_REFRESH_AFTER = 300;
+const CACHE_MAX_AGE = 600;
 
 function response(request, status, message) {
   const isApi = new URL(request.url).pathname.startsWith("/api/");
@@ -12,9 +17,24 @@ function response(request, status, message) {
   });
 }
 
-export async function onRequest(context) {
+function loginRedirect(request) {
+  return new Response(null, {
+    status: 302,
+    headers: { Location: new URL("/staff-login/", request.url), "Cache-Control": "no-store" },
+  });
+}
+
+async function withNoStore(response) {
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+export async function onRequest(context, dependencies = {}) {
+  const lookupStaff = dependencies.findSheetUser || findSheetUser;
+  const now = dependencies.now ?? Math.floor(Date.now() / 1000);
   const { pathname } = new URL(context.request.url);
-  if (pathname === "/api/auth/request" || pathname === "/api/auth/verify" || pathname === "/api/auth/logout") {
+  if (["/api/auth/request", "/api/auth/verify", "/api/auth/logout"].includes(pathname)) {
     return context.next();
   }
 
@@ -25,21 +45,48 @@ export async function onRequest(context) {
   const cookie = context.request.headers.get("Cookie") || "";
   const match = cookie.match(/(?:^|;\s*)sita_staff_session=([A-Za-z0-9_-]{40,100})(?:;|$)/);
   if (!match) {
-    if (pathname === "/clinic" || pathname.startsWith("/clinic/")) return Response.redirect(new URL("/staff-login/", context.request.url), 302);
+    if (pathname === "/clinic" || pathname.startsWith("/clinic/")) return loginRedirect(context.request);
     return response(context.request, 401, "Please sign in with your clinic email code.");
   }
 
   try {
     const tokenHash = await hmac(match[1], context.env.SESSION_SECRET);
-    const staff = await context.env.DB.prepare(
-      "SELECT s.email, s.full_name, s.role FROM staff_sessions x JOIN staff_members s ON s.email = x.email COLLATE NOCASE WHERE x.token_hash = ? AND x.expires_at > ? AND s.active = 1",
-    ).bind(tokenHash, Math.floor(Date.now() / 1000)).first();
-    if (!staff) {
-      if (pathname === "/clinic" || pathname.startsWith("/clinic/")) return Response.redirect(new URL("/staff-login/", context.request.url), 302);
+    let staff = await context.env.DB.prepare(
+      "SELECT s.email, s.full_name, s.role, s.expires_at, m.active, m.last_synced_at, m.sync_lease_until FROM staff_sessions s JOIN staff_members m ON m.email = s.email COLLATE NOCASE WHERE s.token_hash = ? AND s.expires_at > ?",
+    ).bind(tokenHash, now).first();
+
+    if (!staff || !staff.active) {
+      if (pathname === "/clinic" || pathname.startsWith("/clinic/")) return loginRedirect(context.request);
       return response(context.request, 401, "Your session has expired. Please sign in again.");
     }
-    context.data.staff = staff;
-    return context.next();
+
+    const cacheAge = now - Number(staff.last_synced_at || 0);
+    if (cacheAge >= CACHE_REFRESH_AFTER) {
+      if (Number(staff.sync_lease_until || 0) <= now) {
+        const claimed = await claimStaffSync(context.env, staff.email, now);
+        if (claimed) {
+          try {
+            const current = await lookupStaff(context.env, staff.email);
+            await syncStaffCache(context.env, staff.email, current, now);
+          } catch {
+            await deferStaffSync(context.env, staff.email, now + 60);
+          }
+        }
+      }
+
+      // Refresh at most once per five minutes per account. During a Sheets
+      // outage cached access is tolerated for ten minutes total, then fails closed.
+      staff = await context.env.DB.prepare(
+        "SELECT s.email, s.full_name, s.role, s.expires_at, m.active, m.last_synced_at, m.sync_lease_until FROM staff_sessions s JOIN staff_members m ON m.email = s.email COLLATE NOCASE WHERE s.token_hash = ? AND s.expires_at > ?",
+      ).bind(tokenHash, now).first();
+      if (!staff || !staff.active || now - Number(staff.last_synced_at || 0) >= CACHE_MAX_AGE) {
+        if (pathname === "/clinic" || pathname.startsWith("/clinic/")) return loginRedirect(context.request);
+        return response(context.request, 401, "Your session must be refreshed. Please sign in again.");
+      }
+    }
+
+    context.data.staff = { email: staff.email, full_name: staff.full_name, role: staff.role };
+    return withNoStore(await context.next());
   } catch {
     return response(context.request, 503, "Staff authorization is temporarily unavailable.");
   }

@@ -45,6 +45,7 @@ async function googleToken(env) {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: jwt }),
+    signal: AbortSignal.timeout(10000),
   });
   const tokenData = await tokenResponse.json();
   if (!tokenResponse.ok || !tokenData.access_token) throw new Error("Google authorization failed");
@@ -60,6 +61,7 @@ async function sheetRequest(env, range, options = {}, action = "") {
   const result = await fetch(url, {
     ...options,
     headers: { Authorization: "Bearer " + await googleToken(env), "Content-Type": "application/json", ...(options.headers || {}) },
+    signal: options.signal || AbortSignal.timeout(10000),
   });
   const data = await result.json().catch(() => ({}));
   if (!result.ok) throw new Error("Google Sheets request failed: " + (data.error?.message || result.status));

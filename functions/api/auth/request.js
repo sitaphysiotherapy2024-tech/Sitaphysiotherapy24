@@ -1,49 +1,68 @@
 import { hmac, jsonError } from "../../_shared/auth.js";
+import { sendOtpEmail } from "../../_shared/apps-script.js";
+import { generateOtp } from "../../_shared/otp.js";
+import { syncStaffCache } from "../../_shared/staff-cache.js";
 import { findSheetUser } from "../../_shared/google-sheet.js";
 
-const generic = () => Response.json({ ok: true, message: "If this email is registered and active, a sign-in code will arrive shortly." }, { headers: { "Cache-Control": "no-store" } });
+const generic = () => Response.json(
+  { ok: true, message: "If this address is registered and active, a sign-in code may arrive shortly. You can try again after one minute." },
+  { headers: { "Cache-Control": "no-store" } },
+);
 
-export async function onRequestPost(context) {
+async function reserveRequest(env, email, now) {
+  // Opportunistically prune old email keys while keeping routine requests to
+  // one atomic D1 write. The indexed sweep runs during the first minute/hour.
+  if (now % 3600 < 60) {
+    await env.DB.prepare("DELETE FROM otp_request_limits WHERE last_requested_at < ?").bind(now - 86400).run();
+  }
+  return env.DB.prepare(
+    "INSERT INTO otp_request_limits (email, last_requested_at) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET last_requested_at = excluded.last_requested_at WHERE otp_request_limits.last_requested_at <= excluded.last_requested_at - 60 RETURNING email",
+  ).bind(email, now).first();
+}
+
+export async function onRequestPost(context, dependencies = {}) {
   const { request, env } = context;
+  const lookupStaff = dependencies.findSheetUser || findSheetUser;
+  const deliverOtp = dependencies.sendOtpEmail || sendOtpEmail;
+  const makeOtp = dependencies.generateOtp || generateOtp;
+  const now = dependencies.now ?? Math.floor(Date.now() / 1000);
   let input;
   try { input = await request.json(); } catch { return jsonError("Provide a valid email address.", 400); }
   const email = String(input.email || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return jsonError("Enter a valid email address.", 400);
-  if (!env.DB || !env.OTP_SECRET || !env.RESEND_API_KEY || !env.OTP_FROM_EMAIL) return jsonError("Email sign-in is not configured yet.", 503);
+  if (!env.DB || !env.OTP_SECRET || !env.GOOGLE_APPS_SCRIPT_URL || !env.CLINIC_SHARED_SECRET) {
+    return jsonError("Email sign-in is not configured yet.", 503);
+  }
 
   try {
-    const user = await findSheetUser(env, email);
-    if (!user) return generic();
-    const existing = await env.DB.prepare("SELECT active FROM staff_members WHERE email = ? COLLATE NOCASE").bind(email).first();
-    if (existing && !existing.active) return generic();
-    const now = Math.floor(Date.now() / 1000);
-    const previous = await env.DB.prepare("SELECT last_sent_at FROM otp_challenges WHERE email = ?").bind(email).first();
-    if (previous && now - previous.last_sent_at < 60) return generic();
+    // Reserve the email's one-minute window before querying Google Sheets.
+    // The conditional upsert is atomic across concurrent Pages invocations.
+    const admitted = await reserveRequest(env, email, now);
+    if (!admitted) return generic();
 
-    const random = new Uint32Array(1);
-    crypto.getRandomValues(random);
-    const code = String(random[0] % 1000000).padStart(6, "0");
+    const user = await lookupStaff(env, email);
+    if (!user) {
+      await syncStaffCache(env, email, null, now);
+      return generic();
+    }
+
+    await syncStaffCache(env, email, user, now);
+    const code = makeOtp();
     const codeHash = await hmac(email + ":" + code, env.OTP_SECRET);
     await env.DB.prepare(
-      "INSERT INTO otp_challenges (email, code_hash, expires_at, attempts, last_sent_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, last_sent_at = excluded.last_sent_at",
-    ).bind(email, codeHash, now + 600, now).run();
+      "INSERT INTO otp_challenges (email, code_hash, expires_at, attempts, last_sent_at, status, created_at, consumed_at) VALUES (?, ?, ?, 0, ?, 'pending', ?, NULL) ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, last_sent_at = excluded.last_sent_at, status = 'pending', created_at = excluded.created_at, consumed_at = NULL",
+    ).bind(email, codeHash, now + 600, now, now).run();
 
-    const mail = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from: env.OTP_FROM_EMAIL,
-        to: [email],
-        subject: "Your Sita Physiotherapy Clinic sign-in code",
-        text: `Your sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
-      }),
-    });
-    if (!mail.ok) {
-      await env.DB.prepare("DELETE FROM otp_challenges WHERE email = ?").bind(email).run();
-      return jsonError("Could not send the sign-in email. Please try again later.", 502);
+    try {
+      await deliverOtp(env, { to: email, otp: code });
+    } catch {
+      await env.DB.prepare(
+        "UPDATE otp_challenges SET status = 'failed_delivery' WHERE email = ? COLLATE NOCASE AND status = 'pending' AND code_hash = ?",
+      ).bind(email, codeHash).run();
     }
     return generic();
   } catch {
-    return jsonError("Sign-in service is temporarily unavailable.", 503);
+    // Keep lookup, rate-limit and mail failures indistinguishable to callers.
+    return generic();
   }
 }
