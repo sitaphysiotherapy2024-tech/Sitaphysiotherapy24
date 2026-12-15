@@ -52,7 +52,7 @@ export async function onRequest(context, dependencies = {}) {
   try {
     const tokenHash = await hmac(match[1], context.env.SESSION_SECRET);
     let staff = await context.env.DB.prepare(
-      "SELECT s.email, s.full_name, s.role, s.expires_at, m.active, m.last_synced_at, m.sync_lease_until FROM staff_sessions s JOIN staff_members m ON m.email = s.email COLLATE NOCASE WHERE s.token_hash = ? AND s.expires_at > ?",
+      "SELECT m.email, m.full_name, m.role, s.expires_at, m.active, m.last_synced_at, m.sync_lease_until FROM staff_sessions s JOIN staff_members m ON m.email = s.email COLLATE NOCASE WHERE s.token_hash = ? AND s.expires_at > ?",
     ).bind(tokenHash, now).first();
 
     if (!staff || !staff.active) {
@@ -77,7 +77,7 @@ export async function onRequest(context, dependencies = {}) {
       // Refresh at most once per five minutes per account. During a Sheets
       // outage cached access is tolerated for ten minutes total, then fails closed.
       staff = await context.env.DB.prepare(
-        "SELECT s.email, s.full_name, s.role, s.expires_at, m.active, m.last_synced_at, m.sync_lease_until FROM staff_sessions s JOIN staff_members m ON m.email = s.email COLLATE NOCASE WHERE s.token_hash = ? AND s.expires_at > ?",
+        "SELECT m.email, m.full_name, m.role, s.expires_at, m.active, m.last_synced_at, m.sync_lease_until FROM staff_sessions s JOIN staff_members m ON m.email = s.email COLLATE NOCASE WHERE s.token_hash = ? AND s.expires_at > ?",
       ).bind(tokenHash, now).first();
       if (!staff || !staff.active || now - Number(staff.last_synced_at || 0) >= CACHE_MAX_AGE) {
         if (pathname === "/clinic" || pathname.startsWith("/clinic/")) return loginRedirect(context.request);

@@ -109,7 +109,7 @@ export class FakeD1 {
       this.sessions.set(tokenHash, { token_hash: tokenHash, email, expires_at: expiresAt });
       return { meta: { changes: 1 } };
     }
-    if (q.startsWith("select s.email, s.full_name, s.role, s.expires_at")) {
+    if (q.startsWith("select m.email, m.full_name, m.role, s.expires_at")) {
       const [tokenHash, now] = p;
       const session = this.sessions.get(tokenHash);
       const staff = session && this.staff.get(session.email.toLowerCase());

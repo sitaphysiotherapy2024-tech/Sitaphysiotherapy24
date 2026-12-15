@@ -2,6 +2,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "node scripts/build-assets.js && node scripts/validate-assets.js",
+    "validate:assets": "node scripts/validate-assets.js",
+    "pages:dev": "npx wrangler pages dev",
+    "deploy:pages": "npm run build && npx wrangler pages deploy dist --project-name sita-physiotherapy-clinic",
     "test": "node --test"
   }
 }

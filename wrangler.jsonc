@@ -3,7 +3,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "sita-physiotherapy-clinic",
   "compatibility_date": "2026-12-14",
-  "pages_build_output_dir": ".",
+  "pages_build_output_dir": "./dist",
   "d1_databases": [
     {
       "binding": "DB",
@@ -14,6 +14,6 @@
   ],
   "vars": {
     "GOOGLE_APPS_SCRIPT_URL": "https://script.google.com/macros/s/AKfycbwaa3GypXQgPm2B6GR6XwTgHO64qTQOt4DT5wgMy_jZJUHZ2jwEyfTFxH5cTwNmcPLa/exec",
-    "GOOGLE_SHEET_ID": "REPLACE_WITH_GOOGLE_SHEET_ID"
+    "GOOGLE_SHEET_ID": "1N-v-hDax6EgCDi_3XkV-DAglWEm8AM56qac2owElsJ0"
   }
 }

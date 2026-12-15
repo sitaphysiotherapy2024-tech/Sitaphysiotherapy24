@@ -6,7 +6,7 @@ build/
 # Cloudflare local tooling and upload staging
 .wrangler/
 cloudflare-upload/
-.dev.vars
+.dev.vars*
 
 # Local secrets and environment files
 .env
