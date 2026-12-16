@@ -2,45 +2,30 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#126b67">
-  <title>Clinic staff sign in | Sita Physiotherapy Clinic</title>
-  <link rel="stylesheet" href="../css/style.css">
-  <link rel="icon" type="image/png" href="../images/logo.png">
-  <style>
-    body{min-height:100vh;background:#f2f7f6;display:grid;place-items:center;padding:20px}
-    .login-card{width:min(100%,460px);background:#fff;border:1px solid #dbe8e6;border-radius:22px;padding:30px;box-shadow:0 20px 60px #173c3914}
-    .login-brand{display:flex;align-items:center;gap:12px;color:#135f5b;font-weight:750;font-size:1.1rem;margin-bottom:24px}
-    .login-brand img{width:58px;height:58px;object-fit:contain}
-    .login-card h1{font-size:1.8rem;margin:0 0 8px;color:#183b39}
-    .login-card p{color:#647775;line-height:1.55}
-    .login-card label{display:block;font-weight:650;margin:16px 0 7px}
-    .login-card input{width:100%;padding:13px;border:1px solid #cbd9d7;border-radius:10px;font:inherit}
-    .login-card button{width:100%;margin-top:16px;cursor:pointer;border:0}
-    .login-message{min-height:24px;font-size:.93rem}
-    .login-back{display:inline-block;margin-top:16px;color:#176c66}
-  </style>
+  <meta name="robots" content="noindex,nofollow">
+  <title>Staff login | Sita Physiotherapy Clinic</title>
+  <link rel="icon" href="/images/logo.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/staff-login/login.js" defer></script>
 </head>
-<body>
-  <main class="login-card">
-    <div class="login-brand"><img src="../images/logo.png" alt="Sita Physiotherapy Clinic logo"><span>Sita Physiotherapy Clinic<br><small>Staff portal</small></span></div>
-    <h1>Clinic staff sign in</h1>
-    <p>Enter your registered clinic email. We’ll email you a one-time code. Only active staff registered by an administrator can access the clinic workspace.</p>
-    <form id="requestCodeForm">
-      <label for="staffEmail">Clinic email</label>
-      <input id="staffEmail" type="email" autocomplete="email" required maxlength="254" placeholder="name@example.com">
-      <button class="pubbtn" type="submit">Email me a sign-in code</button>
+<body class="portal" data-entry="staff">
+  <main class="card access-card">
+    <div class="access-brand"><img class="mark" src="/images/logo.png" alt=""><div>Sita Physiotherapy Clinic<br><small>Rehabilitation Centre · Bettiah</small></div></div>
+    <h1 id="title">Staff login</h1>
+    <p class="fine" id="hint">Enter your assigned username and password.</p>
+    <form id="credentials" method="post">
+    <div id="identity"><label for="username">Username</label><input id="username" required autocomplete="username" minlength="3" maxlength="48" pattern="[A-Za-z0-9._\-]{3,48}" title="3–48 letters, numbers, dots, underscores or hyphens"></div>
+    <label id="passwordLabel" for="password">Password</label>
+    <div class="secret-field"><input id="password" type="password" required maxlength="256" autocomplete="current-password">
+      <button id="show" type="button" class="btn" aria-label="Show password" aria-pressed="false">Show</button></div>
+    <div id="repeat" hidden><label for="confirmPassword">Confirm password</label>
+      <input id="confirmPassword" type="password" autocomplete="new-password" maxlength="256"></div>
+    <button class="btn primary" id="submit" type="submit">Log in</button>
+    <p id="message" role="status" aria-live="polite"></p>
     </form>
-    <form id="verifyCodeForm" hidden>
-      <label for="otpCode">Six-digit email code</label>
-      <input id="otpCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000">
-      <button class="pubbtn" type="submit">Verify code and continue</button>
-      <button class="pubbtn alt" id="resendCodeButton" type="button" hidden disabled>Resend code</button>
-      <p id="otpCountdown" class="login-message" aria-live="polite"></p>
-    </form>
-    <p class="login-message" id="loginMessage" role="status" aria-live="polite"></p>
-    <a class="login-back" href="/">← Back to clinic website</a>
+    <a class="site-back" href="/">Back to the clinic website</a>
   </main>
-  <script src="login.js" defer></script>
 </body>
 </html>

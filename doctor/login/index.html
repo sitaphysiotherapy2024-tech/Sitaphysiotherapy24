@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#126b67">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Doctor login | Sita Physiotherapy Clinic</title>
+  <link rel="icon" href="/images/logo.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/staff-login/login.js" defer></script>
+</head>
+<body class="portal" data-entry="doctor">
+  <main class="card access-card">
+    <div class="access-brand"><img class="mark" src="/images/logo.png" alt=""><div>Sita Physiotherapy Clinic<br><small>Rehabilitation Centre · Bettiah</small></div></div>
+    <h1 id="title">Doctor login</h1>
+    <p class="fine" id="hint">Enter your assigned username and password.</p>
+    <form id="credentials" method="post">
+    <fieldset class="role-switch" id="loginAs"><legend>Sign in as</legend>
+      <label><input type="radio" name="role" value="doctor" checked> Doctor</label>
+      <label><input type="radio" name="role" value="staff"> Staff</label>
+    </fieldset>
+    <div id="identity"><label for="username">Username</label><input id="username" required autocomplete="username" minlength="3" maxlength="48" pattern="[A-Za-z0-9._\-]{3,48}" title="3–48 letters, numbers, dots, underscores or hyphens"></div>
+    <label id="passwordLabel" for="password">Password</label>
+    <div class="secret-field"><input id="password" type="password" required maxlength="256" autocomplete="current-password">
+      <button id="show" type="button" class="btn" aria-label="Show password" aria-pressed="false">Show</button></div>
+    <div id="repeat" hidden><label for="confirmPassword">Confirm password</label>
+      <input id="confirmPassword" type="password" autocomplete="new-password" maxlength="256"></div>
+    <button class="btn primary" id="submit" type="submit">Log in</button>
+    <p id="message" role="status" aria-live="polite"></p>
+    </form>
+    <a class="site-back" href="/">Back to the clinic website</a>
+  </main>
+</body>
+</html>

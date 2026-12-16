@@ -15,6 +15,11 @@ const expectedAssets = [
   "images/manual-therapy-types.png",
   "images/exercise-therapy-types.png",
   "images/other-therapy-types.png",
+  "super-admin/setup/index.html",
+  "super-admin/login/index.html",
+  "doctor/login/index.html",
+  "clinic/admin.js",
+  "clinic/mobile.js",
   "staff-login/index.html",
   "staff-login/login.js",
   "clinic/index.html",
@@ -22,15 +27,15 @@ const expectedAssets = [
   "clinic/clinic-api.js",
 ];
 const expected = new Set(expectedAssets);
-const expectedDirectories = new Set(["css", "js", "images", "staff-login", "clinic"]);
+const expectedDirectories = new Set(["doctor","doctor/login","super-admin","super-admin/setup","super-admin/login","css", "js", "images", "staff-login", "clinic"]);
 const secretNames = [
-  "CLINIC_SHARED_SECRET",
   "GOOGLE_SERVICE_ACCOUNT_EMAIL",
   "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY",
-  "OTP_SECRET",
+  "PASSWORD_PEPPER",
+  "PATIENT_SHEET_ID",
+  "PATIENT_SHEET_CLINIC_ID",
   "SESSION_SECRET",
   "GOOGLE_SHEET_ID",
-  "GOOGLE_APPS_SCRIPT_URL",
 ];
 const textExtensions = new Set([".html", ".js", ".css", ".json", ".txt", ".xml", ".svg", ".map"]);
 const credentialPatterns = [
@@ -89,12 +94,12 @@ for (const asset of expectedAssets) {
 
 const requiredFunctions = [
   "functions/_middleware.js",
-  "functions/api/auth/request.js",
-  "functions/api/auth/verify.js",
+  "functions/api/auth/[action].js",
+  "functions/api/patients/[id]/invoices.js",
   "functions/api/auth/logout.js",
   "functions/api/me.js",
   "functions/api/staff.js",
-  "functions/api/staff/membership.js",
+  "functions/api/patient-sync.js",
   "functions/api/dashboard.js",
   "functions/api/sessions.js",
   "functions/api/patients.js",

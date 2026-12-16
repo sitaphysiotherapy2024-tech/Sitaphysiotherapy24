@@ -65,7 +65,7 @@ function validateSessionInput(input, role, { patch = false } = {}) {
   }
   if (role !== "staff") {
     if (!patch || Object.hasOwn(input, "durationMinutes")) result.durationMinutes = validateInt(input.durationMinutes, "Duration", 1, 1440, { nullable: true });
-    if (!patch || Object.hasOwn(input, "feeMinor")) result.feeMinor = input.feeMinor == null && !Object.hasOwn(input, "feeMinor") ? 0 : validateInt(input.feeMinor, "Fee", 0, 1_000_000_000_000);
+    if (!patch || Object.hasOwn(input, "feeMinor")) result.feeMinor = input.feeMinor == null && !Object.hasOwn(input, "feeMinor") ? undefined : validateInt(input.feeMinor, "Fee", 0, 1_000_000_000_000);
     for (const key of ["painBefore", "painAfter"]) if (!patch || Object.hasOwn(input, key)) result[key] = validateInt(input[key], key, 0, 10, { nullable: true });
     if (!patch || Object.hasOwn(input, "patientResponse")) result.patientResponse = cleanText(input.patientResponse, "Patient response", 4000);
     if (!patch || Object.hasOwn(input, "notes")) result.notes = cleanText(input.notes, "Notes", 8000);
@@ -88,21 +88,22 @@ export async function onRequestGet(context) {
       SUM(CASE WHEN attendance='Completed' AND setting='HomeVisit' THEN 1 ELSE 0 END) AS home_completed,
       SUM(CASE WHEN attendance='Absent' THEN 1 ELSE 0 END) AS absent,
       SUM(CASE WHEN attendance='Cancelled' THEN 1 ELSE 0 END) AS cancelled,
-      SUM(CASE WHEN attendance='Completed' THEN fee_minor ELSE 0 END) AS charges_minor
+      ${membership.billing ? "SUM(CASE WHEN attendance='Completed' THEN fee_minor ELSE 0 END)" : "NULL"} AS charges_minor
       FROM therapy_sessions WHERE clinic_id = ? AND patient_id = ? AND archived_at IS NULL`)
       .bind(membership.clinicId, id).first();
-    const rows = allRows(await db.prepare(`SELECT session_id, patient_id, plan_id, session_date, setting, attendance, duration_minutes, fee_minor, pain_before, pain_after, patient_response, notes, recorded_by_email, created_at, updated_at
+    const extra = membership.clinical ? ", plan_id, duration_minutes, fee_minor, pain_before, pain_after, patient_response, notes, recorded_by_email, created_at" : "";
+    const rows = allRows(await db.prepare(`SELECT session_id, patient_id, session_date, setting, attendance, updated_at${extra}
       FROM therapy_sessions WHERE clinic_id = ? AND patient_id = ? AND archived_at IS NULL ORDER BY session_date DESC, created_at DESC, session_id DESC LIMIT ? OFFSET ?`)
       .bind(membership.clinicId, id, pageSize, offset).all());
-    const treatments = membership.role === "staff" ? new Map() : await loadTreatments(db, rows);
+    const treatments = !membership.clinical ? new Map() : await loadTreatments(db, rows);
     return json({
-      sessions: rows.map((row) => sessionShape(row, membership.role, treatments.get(row.session_id) || [])),
+      sessions: rows.map((row) => sessionShape(row, membership.clinical ? membership.role : "staff", treatments.get(row.session_id) || [])),
       summary: {
         clinicCompleted: Number(summary?.clinic_completed || 0),
         homeCompleted: Number(summary?.home_completed || 0),
         absent: Number(summary?.absent || 0),
         cancelled: Number(summary?.cancelled || 0),
-        chargesMinor: membership.role === "staff" ? null : Number(summary?.charges_minor || 0),
+        chargesMinor: !membership.billing ? null : Number(summary?.charges_minor || 0),
       },
       page, pageSize, total: Number(count?.total || 0),
     }, 200, requestId);
@@ -113,10 +114,10 @@ export async function onRequestPost(context) {
   return runPatientApi(context, async ({ db, membership, requestId }) => {
     const id = patientId(context);
     await requirePatient(db, membership.clinicId, id);
-    const input = validateSessionInput(await readJson(context), membership.role);
-    let planId = membership.role === "staff" ? null : input.planId ?? null;
-    let feeMinor = membership.role === "staff" ? 0 : input.feeMinor ?? 0;
-    if (membership.role === "staff") {
+    const input = validateSessionInput(await readJson(context), membership.clinical ? membership.role : "staff");
+    let planId = !membership.clinical ? null : input.planId ?? null;
+    let feeMinor = !membership.clinical ? 0 : input.feeMinor ?? 0;
+    if (!membership.clinical || (planId == null && input.feeMinor == null)) {
       const activePlan = await db.prepare(`SELECT plan_id, rate_minor FROM treatment_plans
         WHERE clinic_id = ? AND patient_id = ? AND setting = ? AND status = 'active'`)
         .bind(membership.clinicId, id, input.setting).first();
@@ -143,7 +144,7 @@ export async function onRequestPost(context) {
     await db.batch(statements);
     return json({ session: {
       sessionId, patientId: id, sessionDate: input.sessionDate, setting: input.setting, attendance: input.attendance,
-      ...(membership.role === "staff" ? {} : { planId, durationMinutes: input.durationMinutes ?? null, feeMinor, painBefore: input.painBefore ?? null, painAfter: input.painAfter ?? null, patientResponse: input.patientResponse ?? null, notes: input.notes ?? null, treatments: input.treatments || [], recordedByEmail: membership.email, createdAt }),
+      ...(!membership.clinical ? {} : { planId, durationMinutes: input.durationMinutes ?? null, feeMinor, painBefore: input.painBefore ?? null, painAfter: input.painAfter ?? null, patientResponse: input.patientResponse ?? null, notes: input.notes ?? null, treatments: input.treatments || [], recordedByEmail: membership.email, createdAt }),
       updatedAt: createdAt,
     } }, 201, requestId);
   });

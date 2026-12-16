@@ -1,3 +1,4 @@
+import { syncPatient } from "../../_shared/patient-export.js";
 import { ApiError, changed, json, newId, nextIso, runPatientApi } from "../../_shared/patient-api.js";
 import { patientInput } from "../patients.js";
 import { patientResponse, requirePatient } from "../../_shared/patient-records.js";
@@ -37,7 +38,7 @@ export async function onRequestPatch(context) {
     ]);
     if (!changed(result?.[0])) throw new ApiError(409, "The patient record changed. Reload it and retry your update.");
     const updated = await requirePatient(db, membership.clinicId, id);
-    return json({ patient: patientResponse(updated, membership.role, true) }, 200, requestId);
+    return json({ patient: patientResponse(updated, membership.role, true), sheetSync: await syncPatient(context.env,membership.clinicId,id) }, 200, requestId);
   });
 }
 

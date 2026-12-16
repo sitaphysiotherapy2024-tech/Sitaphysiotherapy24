@@ -13,7 +13,7 @@ export async function onRequestPatch(context) {
     const sessionId = context.params?.id || new URL(context.request.url).pathname.split("/").filter(Boolean)[2];
     if (!UUID.test(sessionId || "")) throw new ApiError(404, "Session was not found.");
     const input = await readJson(context);
-    const allowed = membership.role === "staff"
+    const allowed = !membership.clinical
       ? ["attendance", "expectedUpdatedAt"]
       : ["attendance", "expectedUpdatedAt", "durationMinutes", "feeMinor", "painBefore", "painAfter", "patientResponse", "notes", "treatments"];
     assertFields(input, allowed);
@@ -24,7 +24,7 @@ export async function onRequestPatch(context) {
       if (!["Completed", "Absent", "Cancelled"].includes(input.attendance)) throw new ApiError(400, "Attendance is invalid.");
       setters.push("attendance = ?"); values.push(input.attendance);
     }
-    if (membership.role !== "staff") {
+    if (membership.clinical) {
       const fields = [
         ["durationMinutes", "duration_minutes", (value) => validateInt(value, "Duration", 1, 1440, { nullable: true })],
         ["feeMinor", "fee_minor", (value) => validateInt(value, "Fee", 0, 1_000_000_000_000)],
@@ -39,10 +39,12 @@ export async function onRequestPatch(context) {
       setters.push("fee_minor = COALESCE((SELECT rate_minor FROM treatment_plans WHERE plan_id = therapy_sessions.plan_id), fee_minor)");
     }
     if (!setters.length && !Object.hasOwn(input, "treatments")) throw new ApiError(400, "Provide at least one session field to update.");
-    if (!Object.hasOwn(input, "attendance") && membership.role === "staff") throw new ApiError(400, "Staff may update attendance only.");
-    const treatments = membership.role === "staff" ? null : (Object.hasOwn(input, "treatments") ? validateTreatments(input.treatments) : null);
-    const current = await db.prepare(`SELECT session_id, clinic_id, patient_id, plan_id, session_date, setting, attendance, duration_minutes, fee_minor, pain_before, pain_after, patient_response, notes, recorded_by_email, created_at, updated_at
-      FROM therapy_sessions WHERE clinic_id = ? AND session_id = ? AND archived_at IS NULL`)
+    if (!Object.hasOwn(input, "attendance") && !membership.clinical) throw new ApiError(400, "Staff may update attendance only.");
+    const treatments = !membership.clinical ? null : (Object.hasOwn(input, "treatments") ? validateTreatments(input.treatments) : null);
+    const fields = "session_id, clinic_id, patient_id, session_date, setting, attendance, updated_at" + (membership.clinical ? ", plan_id, duration_minutes, fee_minor, pain_before, pain_after, patient_response, notes, recorded_by_email, created_at" : "");
+    const livePatient = "EXISTS (SELECT 1 FROM patients p WHERE p.patient_id=therapy_sessions.patient_id AND p.clinic_id=therapy_sessions.clinic_id AND p.archived_at IS NULL)";
+    const current = await db.prepare(`SELECT ${fields}
+      FROM therapy_sessions WHERE clinic_id = ? AND session_id = ? AND archived_at IS NULL AND ${livePatient}`)
       .bind(membership.clinicId, sessionId).first();
     const owned = current;
     if (!owned) throw new ApiError(404, "Session was not found.");
@@ -50,9 +52,9 @@ export async function onRequestPatch(context) {
     const updatedAt = nextIso(owned.updated_at);
     setters.push("updated_at = ?"); values.push(updatedAt, membership.clinicId, sessionId, input.expectedUpdatedAt);
     const auditId = newId();
-    const auditAction = membership.role === "staff" ? "session.attendance_updated" : "session.corrected";
+    const auditAction = !membership.clinical ? "session.attendance_updated" : "session.corrected";
     const statements = [
-      db.prepare(`UPDATE therapy_sessions SET ${setters.join(", ")} WHERE clinic_id = ? AND session_id = ? AND updated_at = ? AND archived_at IS NULL`).bind(...values),
+      db.prepare(`UPDATE therapy_sessions SET ${setters.join(", ")} WHERE clinic_id = ? AND session_id = ? AND updated_at = ? AND archived_at IS NULL AND ${livePatient}`).bind(...values),
       db.prepare(`INSERT INTO audit_events (event_id, clinic_id, actor_email, action, record_type, record_id, request_id, occurred_at)
         SELECT ?, ?, ?, ?, 'therapy_session', ?, ?, ? WHERE changes() > 0`)
         .bind(auditId, membership.clinicId, membership.email, auditAction, sessionId, requestId, updatedAt),
@@ -65,11 +67,11 @@ export async function onRequestPatch(context) {
     }
     const results = await db.batch(statements);
     if (!changed(results?.[0])) throw new ApiError(409, "The session changed. Reload it and retry your update.");
-    const updated = await db.prepare(`SELECT session_id, clinic_id, patient_id, plan_id, session_date, setting, attendance, duration_minutes, fee_minor, pain_before, pain_after, patient_response, notes, recorded_by_email, created_at, updated_at FROM therapy_sessions WHERE clinic_id = ? AND session_id = ?`)
+    const updated = await db.prepare(`SELECT ${fields} FROM therapy_sessions WHERE clinic_id = ? AND session_id = ?`)
       .bind(membership.clinicId, sessionId).first();
     let names = [];
-    if (membership.role !== "staff") names = allRows(await db.prepare("SELECT treatment_name FROM session_treatments WHERE session_id = ? ORDER BY sort_order").bind(sessionId).all()).map((row) => row.treatment_name);
-    return json({ session: shape(updated, membership.role, names) }, 200, requestId);
+    if (membership.clinical) names = allRows(await db.prepare("SELECT treatment_name FROM session_treatments WHERE session_id = ? ORDER BY sort_order").bind(sessionId).all()).map((row) => row.treatment_name);
+    return json({ session: shape(updated, membership.clinical ? membership.role : "staff", names) }, 200, requestId);
   });
 }
 

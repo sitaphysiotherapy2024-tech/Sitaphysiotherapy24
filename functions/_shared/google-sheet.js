@@ -3,7 +3,7 @@ import { logAuthDiagnostic, requestCorrelationId } from "./diagnostics.js";
 let accessToken = "";
 let accessTokenUntil = 0;
 
-const USERS_HEADERS = ["User_ID", "Full_Name", "Email", "Mobile", "Role", "Status", "Created_Date", "Updated_Date"];
+
 
 function base64urlBytes(bytes) {
   let binary = "";
@@ -84,10 +84,10 @@ async function googleToken(env, requestId) {
   let tokenResponse;
   try {
     tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST",
+      method: "POST", redirect: "error",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: jwt }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(4500),
     });
   } catch {
     logAuthDiagnostic("GOOGLE_TOKEN_REQUEST_FAILED", requestId);
@@ -105,7 +105,7 @@ async function googleToken(env, requestId) {
   return accessToken;
 }
 
-async function sheetRequest(env, range, options = {}, action = "", context = {}) {
+export async function sheetRequest(env, range, options = {}, action = "", context = {}) {
   const requestId = requestCorrelationId(null, context.requestId);
   if (!env.GOOGLE_SHEET_ID) {
     logAuthDiagnostic("GOOGLE_CONFIG_MISSING", requestId);
@@ -117,8 +117,9 @@ async function sheetRequest(env, range, options = {}, action = "", context = {})
   try {
     result = await fetch(url, {
       ...options,
+      redirect: "error",
       headers: { Authorization: "Bearer " + await googleToken(env, requestId), "Content-Type": "application/json", ...(options.headers || {}) },
-      signal: options.signal || AbortSignal.timeout(10000),
+      signal: options.signal || AbortSignal.timeout(4500),
     });
   } catch (error) {
     // Google auth failures already have a more specific diagnostic category.
@@ -142,65 +143,4 @@ async function sheetRequest(env, range, options = {}, action = "", context = {})
     throw new Error("Google Sheets response is invalid");
   }
   return data;
-}
-
-function mapUser(row, rowNumber) {
-  return {
-    userId: String(row[0] || ""),
-    fullName: String(row[1] || ""),
-    email: String(row[2] || "").trim().toLowerCase(),
-    mobile: String(row[3] || ""),
-    role: String(row[4] || "").trim().toLowerCase(),
-    status: String(row[5] || "").trim().toLowerCase(),
-    createdDate: String(row[6] || ""),
-    updatedDate: String(row[7] || ""),
-    rowNumber,
-  };
-}
-
-export async function listSheetUsers(env, context = {}) {
-  const requestId = requestCorrelationId(null, context.requestId);
-  const data = await sheetRequest(env, "Users!A1:H", {}, "", { requestId });
-  const values = data.values;
-  const headers = Array.isArray(values?.[0]) ? values[0].map((value) => String(value || "").trim().toLowerCase()) : [];
-  const expectedHeaders = USERS_HEADERS.map((value) => value.toLowerCase());
-  if (!Array.isArray(values) || headers.length !== expectedHeaders.length || headers.some((value, index) => value !== expectedHeaders[index])) {
-    logAuthDiagnostic("GOOGLE_SHEET_INVALID_STRUCTURE", requestId);
-    throw new Error("Google Users worksheet structure is invalid");
-  }
-  const rows = values.slice(1);
-  if (rows.some((row) => !Array.isArray(row) || row.length > 8 || (row[2] && row.length < 6))) {
-    logAuthDiagnostic("GOOGLE_SHEET_INVALID_STRUCTURE", requestId);
-    throw new Error("Google Users worksheet structure is invalid");
-  }
-  return rows.map((row, index) => mapUser(row, index + 2)).filter((user) => user.email);
-}
-
-export async function findSheetUser(env, email, context = {}) {
-  const requestId = requestCorrelationId(null, context.requestId);
-  const normalized = email.trim().toLowerCase();
-  const user = (await listSheetUsers(env, { requestId })).find((entry) => entry.email === normalized && ["admin", "doctor", "staff"].includes(entry.role) && entry.status === "active") || null;
-  if (!user) logAuthDiagnostic("STAFF_NOT_ELIGIBLE", requestId);
-  return user;
-}
-
-export async function upsertSheetUser(env, user, context = {}) {
-  const requestId = requestCorrelationId(null, context.requestId);
-  const users = await listSheetUsers(env, { requestId });
-  const existing = users.find((entry) => entry.email === user.email);
-  const timestamp = new Date().toISOString().slice(0, 10);
-  const userId = existing?.userId || "SIT" + String(Math.max(0, ...users.map((entry) => Number(entry.userId.replace(/^SIT/i, "")) || 0)) + 1).padStart(3, "0");
-  const row = [userId, user.fullName, user.email, user.mobile || existing?.mobile || "", user.role, user.status || "Active", existing?.createdDate || timestamp, timestamp];
-  if (existing) {
-    await sheetRequest(env, "Users!A" + existing.rowNumber + ":H" + existing.rowNumber + "?valueInputOption=RAW", {
-      method: "PUT",
-      body: JSON.stringify({ values: [row], majorDimension: "ROWS" }),
-    }, "", { requestId });
-  } else {
-    await sheetRequest(env, "Users!A:H?valueInputOption=RAW", {
-      method: "POST",
-      body: JSON.stringify({ values: [row], majorDimension: "ROWS" }),
-    }, "append", { requestId });
-  }
-  return mapUser(row, existing?.rowNumber || users.length + 2);
 }

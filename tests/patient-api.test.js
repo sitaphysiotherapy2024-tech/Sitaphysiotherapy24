@@ -1,3 +1,4 @@
+import { modules } from "../functions/_shared/modules.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { onRequestGet as listPatients, onRequestPost as createPatientApi } from "../functions/api/patients.js";
@@ -33,7 +34,7 @@ function context(DB, role = "admin", options = {}) {
   return {
     request,
     env: { DB },
-    data: { staff: role ? { email: `${role}@example.test`, role } : null },
+    data: { staff: role ? { email: `${role}@example.test`, role, modules } : null },
     params: options.params || {},
   };
 }
@@ -61,13 +62,14 @@ test("patient endpoints require an authenticated staff identity and exactly one 
     assert.equal(noSession.status, 401);
     const noMembership = await listPatients(context(DB, "nobody"));
     assert.equal(noMembership.status, 403);
-    DB.sqlite.prepare("UPDATE clinic_staff SET active=0 WHERE email='admin@example.test'").run();
-    const inactive = await listPatients(context(DB, "admin"));
+    assert.throws(()=>DB.sqlite.exec("UPDATE clinic_staff SET active=0 WHERE role='admin'"),/protected administrator/);
+    DB.sqlite.prepare("UPDATE clinic_staff SET active=0 WHERE email='doctor@example.test'").run();
+    const inactive = await listPatients(context(DB, "doctor"));
     assert.equal(inactive.status, 403);
-    DB.sqlite.prepare("UPDATE clinic_staff SET active=1, role='doctor' WHERE email='admin@example.test'").run();
-    const mismatch = await listPatients(context(DB, "admin"));
+    DB.sqlite.prepare("UPDATE clinic_staff SET active=1, role='staff' WHERE email='doctor@example.test'").run();
+    const mismatch = await listPatients(context(DB, "doctor"));
     assert.equal(mismatch.status, 403);
-    DB.sqlite.prepare("UPDATE clinic_staff SET role='admin' WHERE email='admin@example.test'").run();
+    DB.sqlite.prepare("UPDATE clinic_staff SET role='doctor' WHERE email='doctor@example.test'").run();
     DB.sqlite.prepare("INSERT INTO clinic_staff (clinic_id,email,role,active,created_at,updated_at) VALUES ('clinic-b','admin@example.test','admin',1,'x','x')").run();
     const ambiguous = await listPatients(context(DB, "admin"));
     assert.equal(ambiguous.status, 403);
@@ -80,7 +82,7 @@ test("all roles can register demographic patients; IDs are server UUIDs and retr
   try {
     for (const role of ["admin", "doctor", "staff"]) {
       const idempotencyKey = key();
-      const body = { name: `Patient ${role}`, phone: "(987) 654-3210", age: 29, address: "Private address" };
+      const body = { name: `Patient ${role}`, phone: "(987) 654-321" + ["admin","doctor","staff"].indexOf(role), age: 29, ...(role==="staff" ? {} : {address:"Private address"}) };
       const first = await createPatientRoute(DB, role, body, idempotencyKey);
       assert.equal(first.status, 201);
       noStore(first);

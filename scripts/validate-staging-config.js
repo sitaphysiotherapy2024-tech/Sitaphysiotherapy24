@@ -49,12 +49,12 @@ export function validateStagingConfig(staging, production) {
     problems.push('staging migrations_dir must be migrations');
 
   const vars = staging.vars || {};
-  const expectedVars = ['GOOGLE_SHEET_ID', 'GOOGLE_APPS_SCRIPT_URL'];
+  const expectedVars = ['GOOGLE_SHEET_ID'];
   if (
     Object.keys(vars).length !== expectedVars.length ||
     expectedVars.some((name) => !(name in vars))
   ) {
-    problems.push('staging vars must contain only GOOGLE_SHEET_ID and GOOGLE_APPS_SCRIPT_URL');
+    problems.push('staging vars must contain only GOOGLE_SHEET_ID');
   }
   for (const name of expectedVars) {
     const value = String(vars[name] || '').trim();
@@ -65,24 +65,11 @@ export function validateStagingConfig(staging, production) {
     problems.push('staging Google Sheet ID must not equal production Google Sheet ID');
   }
   if (
-    vars.GOOGLE_APPS_SCRIPT_URL &&
-    vars.GOOGLE_APPS_SCRIPT_URL === production.vars?.GOOGLE_APPS_SCRIPT_URL
-  ) {
-    problems.push('staging Apps Script URL must not equal production Apps Script URL');
-  }
-  try {
-    const endpoint = new URL(vars.GOOGLE_APPS_SCRIPT_URL);
-    if (endpoint.protocol !== 'https:') problems.push('staging Apps Script URL must use HTTPS');
-    if (/replace|placeholder|example/i.test(endpoint.hostname))
-      problems.push('staging Apps Script URL still contains a placeholder hostname');
-  } catch {
-    problems.push('staging Apps Script URL must be a valid HTTPS URL');
-  }
-  if (
     [
-      'CLINIC_SHARED_SECRET',
-      'OTP_SECRET',
       'SESSION_SECRET',
+      'PASSWORD_PEPPER',
+      'PATIENT_SHEET_ID',
+      'PATIENT_SHEET_CLINIC_ID',
       'GOOGLE_SERVICE_ACCOUNT_EMAIL',
       'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY',
     ].some((key) => key in vars)
@@ -93,11 +80,13 @@ export function validateStagingConfig(staging, production) {
 }
 
 async function main() {
-  const [stagingText, productionText] = await Promise.all([
+  const [stagingText, productionText, alternate] = await Promise.all([
     readFile(resolve(root, 'wrangler.jsonc'), 'utf8'),
     readFile(resolve(root, 'wrangler.production.jsonc'), 'utf8'),
+    readFile(resolve(root, 'wrangler.staging.jsonc'), 'utf8'),
   ]);
   const problems = validateStagingConfig(parseConfig(stagingText), parseConfig(productionText));
+  if (JSON.stringify(parseConfig(stagingText))!==JSON.stringify(parseConfig(alternate))) problems.push("staging Wrangler files differ");
   if (problems.length) {
     console.error('Staging config is not deployable:');
     for (const problem of problems) console.error(`- ${problem}`);
@@ -105,7 +94,7 @@ async function main() {
     return;
   }
   console.log(
-    'Staging config validated; project, D1, Sheet, and Apps Script are isolated from production.',
+    'Staging config validated; project, D1 and directory Sheet ID are isolated from production. Patient export bindings require separate verification.',
   );
 }
 

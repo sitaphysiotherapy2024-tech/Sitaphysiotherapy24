@@ -60,6 +60,7 @@ export class ClinicApiClient {
         const userMessage = response.status >= 500 ? fallback : (result.error || fallback);
         throw new ClinicApiError(response.status, userMessage);
       }
+      if (!contentType.includes("json")) throw new ClinicApiError(502,"Unexpected service response.");
       return result;
     } catch (cause) {
       if (cause instanceof ClinicApiError) throw cause;
@@ -81,7 +82,7 @@ export class ClinicApiClient {
   patch(path, body, options = {}) { return this.request(path, { ...options, method: "PATCH", body }); }
   delete(path, options = {}) { return this.request(path, { ...options, method: "DELETE" }); }
   async logout() {
-    try { await this.post("/api/auth/logout", {}); } catch { /* local state is cleared even if logout cannot reach D1 */ }
+    return this.post("/api/auth/logout", {});
   }
 }
 

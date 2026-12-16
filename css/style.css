@@ -376,6 +376,40 @@ footer {
     grid-column: 1/-1;
   }
 }
+
+/* Staff access and administration */
+[hidden] { display:none !important }
+.portal { min-height:100vh; min-height:100dvh; display:grid; place-items:center; padding:clamp(12px,4vw,40px); background:linear-gradient(155deg,#dcefe8,#f8fcfa 70%); }
+.portal .access-card { width:min(100%,480px); padding:clamp(18px,5vw,36px); border-top:5px solid var(--teal); margin:0; min-width:0 }
+.access-brand { display:flex; gap:14px; align-items:center; font-size:17px; font-weight:750; color:var(--teal); border-bottom:1px solid var(--line); padding-bottom:18px }
+.access-brand small { font-size:12px; font-weight:500; color:var(--muted) }
+.access-card h1 { font-size:clamp(22px,4vw,28px); margin:18px 0 6px; line-height:1.2 }
+.access-card label { display:block; font-weight:650; margin:14px 0 5px }
+.access-card input:not([type=radio]),.admin-tools input:not([type=checkbox]) { width:100%; min-width:0; border:1px solid #b3ceca; padding:12px; border-radius:10px; font-size:16px }
+.access-card .primary { margin-top:20px; width:100%; min-height:48px }
+.access-card a { color:var(--teal); display:block; padding:8px 0 }
+.secret-field { display:flex; gap:6px }
+.access-card fieldset,.admin-tools fieldset { border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin:14px 0; min-width:0 }
+.role-switch,.grant-list { display:flex; flex-wrap:wrap; gap:8px }
+.role-switch label,.grant-list label { margin:0; background:var(--mint); border-radius:8px; padding:10px; display:flex; align-items:center; gap:8px }
+.role-switch input,.grant-list input,.admin-tools input[type=checkbox] { width:20px; height:20px; accent-color:var(--teal) }
+.access-card #message,.admin-tools [role=status] { overflow-wrap:anywhere; color:#904115 }
+.admin-tools .btn { min-height:42px; white-space:normal }
+.admin-tools .buttons { align-items:center }
+.admin-tools dialog { border:1px solid var(--line); border-radius:16px; padding:24px; color:var(--ink); max-width:min(460px,92vw) }
+.admin-tools dialog::backdrop { background:#113d3ac9 }
+.admin-tools dialog pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:16px }
+.admin-tools .table-wrap { max-width:100%; overflow:auto }
+.admin-tools td { overflow-wrap:anywhere; min-width:115px }
+.admin-tools td:last-child { min-width:215px }
+@media(max-width:760px) {
+  .admin-tools .fields,.admin-tools .grid { grid-template-columns:minmax(0,1fr) }
+  .admin-tools .btn,.admin-tools input,.admin-tools select { font-size:16px }
+  .access-brand .mark { width:52px;height:52px;flex-basis:52px }
+  .view,.card,.field { min-width:0 }
+  .tabs { max-width:100%;overflow-x:auto }
+}
+@media print { .admin-tools, .portal, dialog { display:none!important } }
 @media print {
   body {
     background: white;

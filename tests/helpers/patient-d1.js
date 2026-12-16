@@ -9,6 +9,9 @@ const migrations = [
   "0004_patient_records.sql",
   "0005_patient_idempotency.sql",
   "0006_auth_and_staff_security.sql",
+  "0007_staff_portal.sql",
+  "0008_access_control.sql",
+  "0009_retire_legacy_auth.sql",
 ];
 
 export class SqliteD1 {
@@ -54,7 +57,7 @@ export function seedPatientD1(db) {
   const addClinic = db.sqlite.prepare("INSERT INTO clinics (clinic_id,name,created_at) VALUES (?,?,?)");
   addClinic.run("clinic-a", "Clinic A", "2026-01-01T00:00:00.000Z");
   addClinic.run("clinic-b", "Clinic B", "2026-01-01T00:00:00.000Z");
-  const addStaff = db.sqlite.prepare("INSERT INTO staff_members (email,full_name,role,active,last_synced_at) VALUES (?,?,?,1,9999999999)");
+  const addStaff = db.sqlite.prepare("INSERT INTO staff_members (email,full_name,role,active) VALUES (?,?,?,1)");
   addStaff.run("admin@example.test", "Administrator", "admin");
   addStaff.run("doctor@example.test", "Doctor", "doctor");
   addStaff.run("staff@example.test", "Staff", "staff");

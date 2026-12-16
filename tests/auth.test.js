@@ -1,348 +1,315 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { onRequestPost as requestOtp } from "../functions/api/auth/request.js";
-import { onRequestPost as verifyOtp } from "../functions/api/auth/verify.js";
-import { onRequest as protect } from "../functions/_middleware.js";
-import { onRequestGet as listStaff, onRequestPost as addStaff, onRequestDelete as deactivateStaff } from "../functions/api/staff.js";
-import { onRequestGet as getMe } from "../functions/api/me.js";
-import { sendOtpEmail } from "../functions/_shared/apps-script.js";
-import { generateOtp } from "../functions/_shared/otp.js";
-import { hmac } from "../functions/_shared/auth.js";
-import { syncStaffCache } from "../functions/_shared/staff-cache.js";
-import { FakeD1 } from "./helpers/fake-d1.js";
+import { readFileSync } from "node:fs";
+import { SqliteD1 } from "./helpers/patient-d1.js";
+import { onRequest } from "../functions/_middleware.js";
+import { random } from "../functions/_shared/password.js";
+import { onRequestPost as auth } from "../functions/api/auth/[action].js";
+import { onRequestPost as logout } from "../functions/api/auth/logout.js";
+import { onRequestPost as manage, onRequestGet as users } from "../functions/api/staff.js";
+import { onRequestGet as me } from "../functions/api/me.js";
+import { onRequestGet as list } from "../functions/api/sessions.js";
+import { onRequestPost as savePatient } from "../functions/api/patients.js";
+import { onRequestPost as saveSession } from "../functions/api/patients/[id]/sessions.js";
+import { onRequestGet as preview, onRequestPost as issue } from "../functions/api/patients/[id]/invoices.js";
+import { ownerSQL } from "../scripts/owner-access.js";
 
-const NOW = 1_700_000_200;
-const OTP = "123456";
-const email = "staff@example.com";
-const envFor = (DB) => ({ DB, OTP_SECRET: "test-otp-secret", SESSION_SECRET: "test-session-secret", GOOGLE_APPS_SCRIPT_URL: "https://script.google.com/macros/s/test-deployment/exec", CLINIC_SHARED_SECRET: "test-shared-secret" });
-const userFor = (role = "staff", address = email) => ({ userId: "SIT001", email: address, fullName: "Clinic Staff", role, status: "active", createdDate: "2026-01-01" });
-const post = (path, body, ip = "203.0.113.10") => new Request(`https://clinic.example${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://clinic.example", "CF-Connecting-IP": ip }, body: JSON.stringify(body) });
-async function issueCode(DB, role = "staff", dependencies = {}) {
-  const context = { request: post("/api/auth/request", { email }), env: envFor(DB) };
-  const response = await requestOtp(context, {
-    now: NOW,
-    minimumResponseMs: 0,
-    generateOtp: () => OTP,
-    findSheetUser: async () => userFor(role),
-    sendOtpEmail: async () => true,
-    ...dependencies,
-  });
-  return response;
-}
+const origin="https://clinic.test";
+const getCookie=response=>{
+  assert.equal(response.status,200);
+  const value=response.headers.get("Set-Cookie");
+  assert.ok(value.startsWith("__Host-sita_portal_v2=") && value.includes("HttpOnly; Secure; SameSite=Strict"));
+  return value.split(";")[0];
+};
+const owner={username:"owner",password:"a long synthetic password"};
+const provision={action:"create",email:"new@example.test",fullName:"Synthetic",mobile:"9123456789",
+  username:"new.user",active:true,role:"doctor",modules:["visitsView","invoiceView","patientsView"]};
 
-async function verifyCode(DB, code = OTP, now = NOW, dependencies = {}) {
-  const context = { request: post("/api/auth/verify", { email, code }), env: envFor(DB) };
-  return verifyOtp(context, { now, findSheetUser: async () => userFor("staff"), ...dependencies });
-}
-
-test("OTP generation returns six digits and rejects biased out-of-range samples", () => {
-  const samples = [0xffffffff, 4_293_999_999];
-  let reads = 0;
-  const fakeCrypto = { getRandomValues(values) { values[0] = samples[reads++]; return values; } };
-  assert.equal(generateOtp(fakeCrypto), "999999");
-  assert.equal(reads, 2);
-});
-
-test("Apps Script delivery sends the secret and OTP only in the server-side HTTPS request", async () => {
-  let captured;
-  await sendOtpEmail(envFor(new FakeD1()), { to: email, otp: OTP }, async (url, init) => {
-    captured = { url: String(url), init };
-    return Response.json({ success: true });
-  });
-  assert.match(captured.url, /^https:\/\/script\.google\.com\//);
-  assert.equal(captured.init.method, "POST");
-  assert.equal(captured.init.redirect, "manual");
-  assert.deepEqual(JSON.parse(captured.init.body), { secret: "test-shared-secret", to: email, otp: OTP });
-  assert.equal(captured.init.signal.aborted, false);
-});
-
-test("Apps Script 302 redirects are followed without forwarding the shared secret", async () => {
-  const calls = [];
-  await sendOtpEmail(envFor(new FakeD1()), { to: email, otp: OTP }, async (url, init) => {
-    calls.push({ url: String(url), init });
-    if (calls.length === 1) return new Response(null, { status: 302, headers: { Location: "https://script.googleusercontent.com/macros/echo?key=test" } });
-    return Response.json({ ok: true });
-  });
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].init.method, "GET");
-  assert.equal(calls[1].init.body, undefined);
-});
-
-test("Apps Script rejects unsafe redirects, invalid JSON, negative delivery, and network failure", async () => {
-  const env = envFor(new FakeD1());
-  await assert.rejects(sendOtpEmail(env, { to: email, otp: OTP }, async () => new Response(null, { status: 302, headers: { Location: "https://attacker.example/steal" } })), /untrusted host/);
-  await assert.rejects(sendOtpEmail(env, { to: email, otp: OTP }, async () => new Response("not json", { status: 200 })), /valid JSON/);
-  await assert.rejects(sendOtpEmail(env, { to: email, otp: OTP }, async () => Response.json({ success: false })), /confirm email delivery/);
-  await assert.rejects(sendOtpEmail(env, { to: email, otp: OTP }, async () => Response.json({ ok: true, success: false })), /confirm email delivery/);
-  await assert.rejects(sendOtpEmail(env, { to: email, otp: OTP }, async () => { throw new Error("network failure"); }), /network failure/);
-});
-
-test("active admin, doctor, and staff can request and verify an OTP", async () => {
-  for (const role of ["admin", "doctor", "staff"]) {
-    const DB = new FakeD1();
-    let delivered = 0;
-    const sent = await issueCode(DB, role, { sendOtpEmail: async (_env, message) => { delivered++; assert.deepEqual(message, { to: email, otp: OTP }); } });
-    assert.equal(sent.status, 200);
-    assert.equal(delivered, 1);
-    const challenge = DB.challenges.get(email);
-    assert.equal(challenge.status, "pending");
-    assert.equal(challenge.expires_at, NOW + 600);
-    assert.notEqual(challenge.code_hash, OTP);
-    assert.equal(JSON.stringify(challenge).includes(OTP), false);
-
-    const result = await verifyCode(DB);
-    assert.equal(result.status, 200);
-    assert.equal((await result.json()).redirect, "/clinic/");
-    const setCookie = result.headers.get("Set-Cookie");
-    assert.match(setCookie, /HttpOnly/);
-    assert.match(setCookie, /Secure/);
-    assert.match(setCookie, /SameSite=Strict/);
-    assert.equal(DB.challenges.get(email).status, "consumed");
-    assert.equal(DB.sessions.size, 1);
-    const [tokenHash, session] = [...DB.sessions.entries()][0];
-    assert.notEqual(tokenHash, setCookie.match(/sita_staff_session=([^;]+)/)[1]);
-    assert.equal(session.expires_at, NOW + 28800);
-  }
-});
-
-test("unknown addresses, Sheets failures, and Apps Script delivery failures have the same public request response", async () => {
-  const unknownDb = new FakeD1();
-  const unknown = await requestOtp({ request: post("/api/auth/request", { email }), env: envFor(unknownDb) }, {
-    now: NOW, minimumResponseMs: 0, findSheetUser: async () => null, generateOtp: () => OTP, sendOtpEmail: async () => assert.fail("must not send"),
-  });
-
-  const sheetFailure = await requestOtp({ request: post("/api/auth/request", { email }), env: envFor(new FakeD1()) }, {
-    now: NOW, minimumResponseMs: 0, findSheetUser: async () => { throw new Error("Sheets unavailable"); }, generateOtp: () => OTP, sendOtpEmail: async () => true,
-  });
-
-  const failedDb = new FakeD1();
-  const mailFailure = await requestOtp({ request: post("/api/auth/request", { email }), env: envFor(failedDb) }, {
-    now: NOW, minimumResponseMs: 0, findSheetUser: async () => userFor(), generateOtp: () => OTP, sendOtpEmail: async () => { throw new Error("Apps Script unavailable"); },
-  });
-
-  for (const response of [unknown, sheetFailure, mailFailure]) {
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { ok: true, message: "If this address is registered and active, a sign-in code may arrive shortly. You can try again after one minute." });
-  }
-  assert.equal(failedDb.challenges.get(email).status, "failed_delivery");
-});
-
-test("OTP request throttling is atomic and occurs before the Sheets lookup", async () => {
-  const DB = new FakeD1();
-  let lookups = 0;
-  const dependencies = { now: NOW, generateOtp: () => OTP, findSheetUser: async () => { lookups++; return userFor(); }, sendOtpEmail: async () => true };
-  const invoke = (now) => requestOtp({ request: post("/api/auth/request", { email }), env: envFor(DB) }, { ...dependencies, now });
-  await Promise.all([invoke(NOW), invoke(NOW)]);
-  assert.equal(lookups, 1);
-  assert.equal(DB.emailRequestLimits.size, 1);
-  assert.equal(DB.authRequestLimits.get("global:global").count, 2, "both incoming requests consume the global/IP abuse budget even though only one reaches Sheets");
-  assert.equal([...DB.authRequestLimits.values()].find((row) => row.windowStart === Math.floor(NOW / 60) * 60).count, 2);
-
-  await invoke(NOW + 60);
-  assert.equal(lookups, 2);
-});
-
-test("per-IP and global OTP limits are atomic and stop Sheets lookups", async () => {
-  const perIpDb = new FakeD1();
-  let lookups = 0;
-  const invoke = (emailValue, ip, index) => requestOtp({
-    request: post("/api/auth/request", { email: emailValue }, ip), env: envFor(perIpDb),
-  }, { now: NOW + index, minimumResponseMs: 0, findSheetUser: async () => { lookups++; return userFor(); }, sendOtpEmail: async () => true, generateOtp: () => OTP });
-  for (let index = 0; index < 6; index++) await invoke(`person${index}@example.test`, "203.0.113.11", index);
-  assert.equal(lookups, 5);
-  const ipCounter = [...perIpDb.authRequestLimits.entries()].find(([key]) => key.startsWith("ip:"))[1];
-  assert.equal(ipCounter.count, 5);
-
-  const globalDb = new FakeD1();
-  lookups = 0;
-  const globalInvoke = (index) => requestOtp({
-    request: post("/api/auth/request", { email: `global${index}@example.test` }, `198.51.100.${index + 1}`), env: envFor(globalDb),
-  }, { now: NOW + index, minimumResponseMs: 0, findSheetUser: async () => { lookups++; return userFor(); }, sendOtpEmail: async () => true, generateOtp: () => OTP });
-  for (let index = 0; index < 11; index++) await globalInvoke(index);
-  assert.equal(lookups, 10);
-  assert.equal(globalDb.authRequestLimits.get("global:global").count, 10);
-});
-
-test("registered, unregistered, inactive, and delivery-failure responses use the same minimum timing", async () => {
-  const responseTimes = [];
-  for (const scenario of ["active", "unknown", "inactive", "delivery-failure"]) {
-    let elapsed = 0;
-    const DB = new FakeD1();
-    const result = await requestOtp({ request: post("/api/auth/request", { email: `${scenario}@example.test` }), env: envFor(DB) }, {
-      now: NOW,
-      minimumResponseMs: 600,
-      monotonicNow: () => elapsed,
-      sleep: async (value) => { elapsed += value; },
-      findSheetUser: async () => scenario === "unknown" ? null : scenario === "inactive" ? { ...userFor(), status: "inactive" } : userFor(),
-      sendOtpEmail: async () => { if (scenario === "delivery-failure") throw new Error("not delivered"); },
-      generateOtp: () => OTP,
+async function fixture(t,enroll=true) {
+  const DB=new SqliteD1();
+  const db=DB.sqlite;
+  t.after(()=>DB.close());
+  const env={DB,SESSION_SECRET:random(),PASSWORD_PEPPER:random()};
+  db.exec("INSERT INTO staff_members(email,full_name,role) VALUES('owner@example.test','Owner','admin')");
+  const init=readFileSync("scripts/initialize-staging.sql","utf8");
+  db.exec(init);
+  db.exec(init);
+  assert.equal(db.prepare("SELECT count(*) n FROM clinic_staff").get().n,1);
+  const invitation=random();
+  db.exec(await ownerSQL("issue",invitation));
+  const setup={...owner,confirmPassword:owner.password,invitation,fullName:"Test Owner",email:"owner@example.test",mobile:"+91 98765 43210"};
+  function call(path,body,cookie="",handler,options={}) {
+    const [resource,action]=path.split("/");
+    const request=new Request(origin+"/api/"+path,{
+      method:options.method || (body?"POST":"GET"),
+      headers:{Origin:origin,"Content-Type":"application/json",cookie,...options.headers},
+      body:body?JSON.stringify(body):undefined
     });
-    responseTimes.push(elapsed);
-    assert.equal(result.status, 200);
-    assert.deepEqual(await result.json(), { ok: true, message: "If this address is registered and active, a sign-in code may arrive shortly. You can try again after one minute." });
+    const ctx={env,request,params:{action,id:action},data:{}};
+    const fn=handler || (resource==="auth" ? (action==="logout"?logout:auth) :
+      resource==="me"?me:resource==="staff"?(body?manage:users):()=>Response.json({}));
+    ctx.next=()=>fn(ctx);
+    return onRequest(ctx);
   }
-  assert.deepEqual(responseTimes, [600, 600, 600, 600]);
-});
-
-test("failed OTP attempts expire the challenge after five tries", async () => {
-  const DB = new FakeD1();
-  await issueCode(DB);
-  for (let index = 0; index < 5; index++) assert.equal((await verifyCode(DB, "000000")).status, 401);
-  assert.equal(DB.challenges.get(email).attempts, 5);
-  assert.equal(DB.challenges.get(email).status, "expired");
-  assert.equal((await verifyCode(DB)).status, 401);
-  assert.equal(DB.sessions.size, 0);
-});
-
-test("expired OTPs are marked expired and cannot create sessions", async () => {
-  const DB = new FakeD1();
-  await issueCode(DB);
-  assert.equal((await verifyCode(DB, OTP, NOW + 601)).status, 401);
-  assert.equal(DB.challenges.get(email).status, "expired");
-  assert.equal(DB.sessions.size, 0);
-});
-
-test("failed delivery cannot be verified", async () => {
-  const DB = new FakeD1();
-  await issueCode(DB, "staff", { sendOtpEmail: async () => { throw new Error("delivery failed"); } });
-  assert.equal(DB.challenges.get(email).status, "failed_delivery");
-  assert.equal((await verifyCode(DB)).status, 401);
-  assert.equal(DB.sessions.size, 0);
-});
-
-test("duplicate concurrent OTP verification consumes one challenge and creates one session", async () => {
-  const DB = new FakeD1();
-  await issueCode(DB);
-  const results = await Promise.all([verifyCode(DB), verifyCode(DB)]);
-  assert.deepEqual(results.map((result) => result.status).sort(), [200, 401]);
-  assert.equal(DB.challenges.get(email).status, "consumed");
-  assert.equal(DB.sessions.size, 1);
-});
-
-test("a valid cookie authorizes the clinic API and protected responses are not cached", async () => {
-  const DB = new FakeD1();
-  await issueCode(DB);
-  const result = await verifyCode(DB);
-  const token = result.headers.get("Set-Cookie").match(/sita_staff_session=([^;]+)/)[1];
-  const hash = await hmac(token, "test-session-secret");
-  const context = { request: new Request("https://clinic.example/api/me", { headers: { Cookie: `sita_staff_session=${token}` } }), env: envFor(DB), data: {}, next: async () => Response.json({ ok: true }) };
-  DB.staff.get(email).last_synced_at = NOW;
-  const protectedResponse = await protect(context, { now: NOW });
-  assert.equal(protectedResponse.status, 200);
-  assert.equal(protectedResponse.headers.get("Cache-Control"), "no-store");
-  assert.equal(context.data.staff.role, "staff");
-  assert.equal(DB.sessions.has(hash), true);
-});
-
-test("/api/me responses explicitly disable caching", async () => {
-  const result = await getMe({ data: { staff: { email, full_name: "Clinic Staff", role: "doctor" } } });
-  assert.equal(result.status, 200);
-  assert.equal(result.headers.get("Cache-Control"), "no-store");
-});
-
-test("expired sessions and unauthorized API or clinic requests are rejected", async () => {
-  const DB = new FakeD1();
-  DB.staff.set(email, { email, full_name: "Clinic Staff", role: "staff", active: 1, last_synced_at: NOW, sync_lease_until: 0 });
-  DB.sessions.set("expired-token-hash", { token_hash: "expired-token-hash", email, expires_at: NOW - 1 });
-  const expiredToken = "x".repeat(43);
-  const expiredHash = await hmac(expiredToken, "test-session-secret");
-  DB.sessions.set(expiredHash, { token_hash: expiredHash, email, expires_at: NOW - 1 });
-  const api = await protect({ request: new Request("https://clinic.example/api/me", { headers: { Cookie: `sita_staff_session=${expiredToken}` } }), env: envFor(DB), data: {}, next: async () => new Response("unexpected") }, { now: NOW });
-  assert.equal(api.status, 401);
-  const anonymousApi = await protect({ request: new Request("https://clinic.example/api/me"), env: envFor(DB), data: {}, next: async () => new Response("unexpected") }, { now: NOW });
-  assert.equal(anonymousApi.status, 401);
-  const tampered = await protect({ request: new Request("https://clinic.example/api/me", { headers: { Cookie: `sita_staff_session=${"z".repeat(43)}` } }), env: envFor(DB), data: {}, next: async () => new Response("unexpected") }, { now: NOW });
-  assert.equal(tampered.status, 401);
-  const anonymousClinic = await protect({ request: new Request("https://clinic.example/clinic/"), env: envFor(DB), data: {}, next: async () => new Response("unexpected") }, { now: NOW });
-  assert.equal(anonymousClinic.status, 302);
-  assert.match(anonymousClinic.headers.get("Location"), /staff-login/);
-});
-
-test("stale cache sync rejects deactivated users and invalidates sessions after a role change", async () => {
-  for (const currentUser of [null, userFor("staff")]) {
-    const DB = new FakeD1();
-    const cachedRole = currentUser ? "admin" : "doctor";
-    DB.staff.set(email, { email, full_name: "Clinic Staff", role: cachedRole, active: 1, created_at: "2026-01-01", updated_at: "2026-01-01", last_synced_at: NOW - 301, sync_lease_until: 0 });
-    DB.sessions.set("test-hash", { token_hash: "test-hash", email, expires_at: NOW + 1000 });
-    const token = "t".repeat(43);
-    const hash = await hmac(token, "test-session-secret");
-    DB.sessions.set(hash, { token_hash: hash, email, expires_at: NOW + 1000 });
-    const context = { request: new Request("https://clinic.example/api/me", { headers: { Cookie: `sita_staff_session=${token}` } }), env: envFor(DB), data: {}, next: async () => new Response("unexpected") };
-    const response = await protect(context, { now: NOW, findSheetUser: async () => currentUser });
-    assert.equal(response.status, 401);
-    assert.equal(DB.sessions.has(hash), false);
-    if (!currentUser) assert.equal(DB.staff.get(email).active, 0);
-    else assert.equal(DB.staff.get(email).role, "staff");
+  let admin="";
+  if (enroll) {
+    const res=await call("auth/setup",setup);
+    assert.equal(res.status,201);
+    assert.deepEqual(await res.json(),{ok:true});
+    admin=getCookie(await call("auth/admin",owner));
   }
+  return {db,env,setup,call,admin};
+}
+
+test("first owner registration requires eligible membership, matching identity and an unused 30-minute grant",async t=>{
+  const {call,db,setup}=await fixture(t,false);
+  const grant=db.prepare("SELECT * FROM owner_setup").get();
+  assert.equal(grant.expires_at-grant.issued_at,1800);
+  assert.ok(grant.digest!==setup.invitation);
+  for (const change of [{email:"other@example.test"},{invitation:random()},{confirmPassword:"different"}])
+    assert.ok([400,409].includes((await call("auth/setup",{...setup,...change})).status));
+  db.exec("UPDATE owner_setup SET issued_at=unixepoch()-1801");
+  assert.equal((await call("auth/setup",setup)).status,409);
+  const invitation=random();
+  db.exec(await ownerSQL("issue",invitation));
+  const attempts=await Promise.all(["owner","other"].map(username=>call("auth/setup",{...setup,username,invitation})));
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[201,409]);
+  assert.equal((await call("auth/setup",{...setup,invitation})).status,409);
+  assert.equal(db.prepare("SELECT count(*) n FROM staff_accounts").get().n,1);
+  assert.equal(db.prepare("SELECT count(*) n FROM staff_members").get().n,1);
+  assert.ok(db.prepare("SELECT consumed_at FROM owner_setup").get().consumed_at);
+  assert.equal(db.prepare("SELECT count(*) n FROM portal_events WHERE action='owner_registered'").get().n,1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 });
 
-test("cache synchronization tolerates brief Sheets outages and fails closed after ten minutes", async () => {
-  for (const age of [301, 601]) {
-    const DB = new FakeD1();
-    DB.staff.set(email, { email, full_name: "Clinic Staff", role: "staff", active: 1, created_at: "2026-01-01", updated_at: "2026-01-01", last_synced_at: NOW - age, sync_lease_until: 0 });
-    const token = "s".repeat(43);
-    const hash = await hmac(token, "test-session-secret");
-    DB.sessions.set(hash, { token_hash: hash, email, expires_at: NOW + 1000 });
-    const context = { request: new Request("https://clinic.example/api/me", { headers: { Cookie: `sita_staff_session=${token}` } }), env: envFor(DB), data: {}, next: async () => Response.json({ ok: true }) };
-    const response = await protect(context, { now: NOW, findSheetUser: async () => { throw new Error("Sheets unavailable"); } });
-    assert.equal(response.status, age > 600 ? 401 : 200);
+test("authentication has strict origin, validation, privacy, session expiry and legacy isolation",async t=>{
+  const {call,db,env,admin}=await fixture(t);
+  for (const path of ["auth/login","auth/register","auth/request","auth/verify"]) assert.equal((await call(path,{})).status,404);
+  assert.equal((await call("auth/admin")).status,405);
+  for (const path of ["auth/admin","auth/setup","auth/logout","auth/change"]) {
+    for (const value of ["null","https://other.example",""])
+      assert.equal((await call(path,{},admin,null,{headers:{Origin:value}})).status,403);
   }
+  for (const password of ["x".repeat(14),"x".repeat(129)]) assert.equal((await call("auth/admin",{...owner,password})).status,401);
+  assert.equal((await call("auth/admin",{...owner,role:"admin"})).status,400);
+  const missing=await call("auth/admin",{...owner,username:"unknown"});
+  const wrong=await call("auth/admin",{...owner,password:"a different test password"});
+  assert.equal(missing.status,401);
+  assert.equal(await missing.text(),await wrong.text());
+  const res=await call("auth/admin",{...owner,username:" OWNER "});
+  assert.ok(res.headers.get("Set-Cookie").includes("Max-Age=28800"));
+  assert.deepEqual(await res.json(),{ok:true,changeRequired:false});
+  const profile=await call("me",null,admin);
+  assert.deepEqual(Object.keys(await profile.json()).sort(),["email","fullName","modules","role"]);
+  assert.equal(profile.headers.get("Cache-Control"),"no-store");
+  assert.equal((await call("me",null,admin.replace("__Host-sita_portal_v2","sita_staff_session"))).status,401);
+  const redirect=await onRequest({env,request:new Request(origin+"/clinic/")});
+  assert.equal(redirect.status,302);
+  assert.equal(redirect.headers.get("Cache-Control"),"no-store");
+  for (const sql of ["UPDATE clinics SET archived_at='closed'","INSERT INTO staff_access_overrides VALUES('owner@example.test',1,'owner@example.test','now')"]) {
+    db.exec("SAVEPOINT check_access");
+    db.exec(sql);
+    assert.equal((await call("me",null,admin)).status,401);
+    db.exec("ROLLBACK TO check_access; RELEASE check_access");
+  }
+  assert.equal((await call("auth/logout",{},admin)).status,200);
+  assert.equal((await call("me",null,admin)).status,401);
+  db.exec("UPDATE password_sessions SET expires_at=0");
+  assert.equal((await call("me",null,getCookie(res))).status,401);
 });
 
-test("staff administration is enforced by backend role checks", async () => {
-  const DB = new FakeD1();
-  DB.staff.set(email, { email, full_name: "Clinic Staff", role: "doctor", active: 1, last_synced_at: NOW });
-  DB.memberships.set(email, { email, clinic_id: "clinic-a", role: "doctor", active: 1 });
-  const response = await listStaff({ data: { staff: { email, role: "doctor" } }, env: envFor(DB) });
-  assert.equal(response.status, 403);
-  assert.equal((await response.json()).error, "You do not have permission to perform this action.");
+test("user, IP and distributed D1 counters bound the cost of password operations",async t=>{
+  const {call,db}=await fixture(t,false);
+  const attempt=(username,ip)=>call("auth/staff",{username,password:"short"},"",null,{headers:{"CF-Connecting-IP":ip}});
+  for (let i=0;i<9;i++) assert.equal((await attempt("user","test"+i)).status,i===8?429:401);
+  for (let i=0;i<31;i++) assert.equal((await attempt("u00"+i,"shared")).status,i===30?429:401);
+  for (let i=0;i<141;i++) assert.equal((await attempt("more"+i,"ip"+i)).status,i===140?429:401);
+  db.exec("UPDATE password_limits SET until_at=0");
+  assert.equal((await attempt("user","shared")).status,401);
 });
 
-test("admin can add a staff member and deactivate them", async () => {
-  const DB = new FakeD1();
-  DB.staff.set("admin@example.com", { email: "admin@example.com", full_name: "Admin", role: "admin", active: 1, last_synced_at: NOW });
-  DB.memberships.set("admin@example.com", { email: "admin@example.com", clinic_id: "clinic-a", role: "admin", active: 1 });
-  const directory = [];
-  const adminContext = (path, body) => ({
-    request: new Request(`https://clinic.example${path}`, { method: body ? "POST" : "DELETE", headers: body ? { "Content-Type": "application/json", Origin: "https://clinic.example" } : { Origin: "https://clinic.example" }, body: body ? JSON.stringify(body) : undefined }),
-    env: envFor(DB),
-    data: { staff: { email: "admin@example.com", role: "admin" } },
-  });
-  const dependencies = {
-    listSheetUsers: async () => [...directory],
-    upsertSheetUser: async (_env, user) => {
-      const saved = userFor(user.role, user.email);
-      saved.fullName = user.fullName;
-      saved.mobile = user.mobile;
-      saved.status = user.status.toLowerCase();
-      const found = directory.findIndex((entry) => entry.email === user.email);
-      if (found >= 0) directory[found] = saved; else directory.push(saved);
-      return saved;
-    },
+test("admin cannot be created, disabled or demoted through staff management",async t=>{
+  const {admin,call,db}=await fixture(t);
+  assert.equal((await call("staff",{...provision,role:"admin"},admin)).status,400);
+  assert.equal((await call("staff",{action:"disable",email:"owner@example.test",version:1},admin)).status,409);
+  assert.throws(()=>db.exec("UPDATE staff_members SET active=0"),/last administrator/);
+  assert.throws(()=>db.exec("UPDATE clinic_staff SET active=0"),/protected administrator/);
+  assert.equal((await call("staff",{...provision,role:"staff",modules:["doctorView"]},admin)).status,400);
+  assert.equal((await call("staff",{...provision,modules:["dashboardView"]},admin)).status,400);
+  assert.equal((await call("staff",{...provision,username:"OWNER"},admin)).status,409);
+  assert.equal(db.prepare("SELECT count(*) n FROM staff_members").get().n,1);
+});
+
+test("Doctor creation, first change, reset, disable and re-enable invalidate prior credentials",async t=>{
+  const {admin,call,db}=await fixture(t);
+  const create=await call("staff",provision,admin);
+  assert.equal(create.status,201);
+  const {username,temporaryPassword}=await create.json();
+  assert.ok(/^[\w-]{43}$/.test(temporaryPassword));
+  const temp={username,password:temporaryPassword};
+  const stored=db.prepare("SELECT salt,digest,temporary_until FROM staff_accounts WHERE username=?").get(username);
+  assert.ok(stored.salt.length===43 && stored.digest.length===43 && stored.digest!==temporaryPassword);
+  assert.ok(stored.temporary_until>Date.now()/1000);
+  assert.ok(!(await (await call("staff",null,admin)).text()).includes(temporaryPassword));
+  for (const role of ["admin","staff"]) assert.equal((await call("auth/"+role,temp)).status,401);
+  const response=await call("auth/doctor",temp);
+  const limited=getCookie(response);
+  assert.equal((await response.json()).changeRequired,true);
+  for(const path of ["me","patients","dashboard","staff"]) assert.equal((await call(path,null,limited)).status,401);
+  assert.equal((await call("auth/change",{password:temporaryPassword,confirmPassword:temporaryPassword},limited)).status,400);
+  const change={password:owner.password,confirmPassword:owner.password};
+  assert.equal((await call("auth/change",change,limited)).status,200);
+  assert.equal((await call("auth/change",change,limited)).status,401);
+  assert.equal((await call("auth/doctor",temp)).status,401);
+  const login={username,password:owner.password};
+  const doctor=getCookie(await call("auth/doctor",login));
+  for(const path of ["staff","dashboard","patient-sync"]) assert.equal((await call(path,null,doctor)).status,403);
+  assert.equal((await call("staff",provision,doctor)).status,403);
+  const act=(action,version)=>call("staff",{action,email:provision.email,version},admin);
+  const reset=await (await act("reset",2)).json();
+  assert.ok(reset.temporaryPassword && reset.temporaryPassword!==temporaryPassword);
+  assert.equal((await call("me",null,doctor)).status,401);
+  assert.equal((await act("reset",2)).status,409);
+  assert.equal((await call("auth/doctor",login)).status,401);
+  const pending=getCookie(await call("auth/doctor",{username,password:reset.temporaryPassword}));
+  assert.equal((await act("disable",3)).status,200);
+  assert.equal((await call("auth/change",change,pending)).status,401);
+  assert.equal((await act("reset",4)).status,409);
+  assert.equal((await call("auth/doctor",{username,password:reset.temporaryPassword})).status,401);
+  const fresh=await (await act("enable",4)).json();
+  assert.ok(fresh.temporaryPassword && fresh.temporaryPassword!==reset.temporaryPassword);
+  assert.deepEqual(db.prepare("SELECT action FROM portal_events ORDER BY rowid").all().map(e=>e.action).slice(-5),
+    ["create","password_changed","reset","disable","enable"]);
+});
+
+test("owner-controlled recovery uses an expiring temporary credential and compare-and-swap version",async t=>{
+  const {env,db,call,admin}=await fixture(t);
+  const password=random();
+  const sql=await ownerSQL("recover",password,env.PASSWORD_PEPPER,1);
+  assert.ok(!sql.includes(password) && !sql.includes(env.PASSWORD_PEPPER));
+  db.exec(sql);
+  db.exec(sql);
+  assert.equal(db.prepare("SELECT version FROM staff_accounts").get().version,2);
+  assert.equal((await call("me",null,admin)).status,401);
+  assert.equal((await call("auth/admin",owner)).status,401);
+  const restricted=getCookie(await call("auth/admin",{...owner,password}));
+  assert.equal((await call("dashboard",null,restricted)).status,401);
+  db.exec("UPDATE staff_accounts SET temporary_until=1");
+  assert.equal((await call("auth/admin",{...owner,password})).status,401);
+});
+
+test("Staff and secondary Staff sessions filter clinical fields and permission edits invalidate sessions",async t=>{
+  const {call,admin,db}=await fixture(t);
+  const created=await call("patients",{name:"Synthetic",phone:"+91 91234 56789"},admin,savePatient,{headers:{"Idempotency-Key":crypto.randomUUID()}});
+  const {patient}=await created.json();
+  const path="patients/"+patient.patientId;
+  const visit={sessionDate:"2026-01-01",setting:"Inclinic",attendance:"Completed",feeMinor:1250,notes:"restricted text"};
+  assert.equal((await call(path+"/sessions",visit,admin,saveSession)).status,201);
+  for(const role of ["staff","doctor"]) {
+    const modules=role==="doctor"?[...provision.modules,"doctorView"]:["visitsView"];
+    const input={...provision,role,email:role+"@example.test",username:"",staffLogin:role==="doctor",modules};
+    const {username,temporaryPassword}=await (await call("staff",input,admin)).json();
+    assert.match(username,/^synthetic\.[a-f0-9]{8}$/);
+    const pending=getCookie(await call("auth/staff",{username,password:temporaryPassword}));
+    const password=random();
+    assert.equal((await call("auth/change",{password,confirmPassword:password},pending)).status,200);
+    const staff=getCookie(await call("auth/staff",{username,password}));
+    const info=await (await call("me",null,staff)).json();
+    assert.equal(info.role,"staff");
+    assert.ok(!info.modules.includes("doctorView") && !info.modules.includes("invoiceView"));
+    for(const target of [path+"/assessments",path+"/invoices","dashboard","staff","patient-sync"])
+      assert.equal((await call(target,null,staff)).status,403);
+    assert.equal((await call(path+"/sessions",visit,staff,saveSession)).status,400);
+    const result=await (await call("sessions?clinical=1",null,staff,list)).json();
+    assert.equal(result.sessions.length,1);
+    assert.ok(!("notes" in result.sessions[0]) && !("feeMinor" in result.sessions[0]));
+    if(role==="doctor") {
+      const doctor=getCookie(await call("auth/doctor",{username,password}));
+      const invoice=await call(path+"/invoices",{clinicName:"Test"},doctor,issue);
+      assert.equal(invoice.status,201);
+      assert.equal((await invoice.json()).totalMinor,1250);
+      const billing=await call(path+"/invoices",null,doctor,preview);
+      assert.doesNotMatch(await billing.text(),/restricted text|notes|treatments/);
+    }
+    const change={action:"edit",email:input.email,role,version:2,modules:["homeView"]};
+    assert.equal((await call("staff",change,admin)).status,200);
+    assert.equal((await call("me",null,staff)).status,401);
+  }
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+});
+
+test("role ceilings, direct requests and separate entry pages",async()=>{
+  const {grants,permitted,modules}=await import("../functions/_shared/modules.js");
+  const all=grants("admin",[]);
+  assert.equal(all.length,9);
+  assert.deepEqual(grants("doctor",all),modules);
+  assert.equal(grants("staff",all).length,5);
+  const allows=(module,path,method="GET")=>permitted({role:"doctor",modules:[module]},new URL(origin+"/api/"+path),method);
+  for(const [module,path,method] of [["clinicView","sessions?setting=Inclinic"],["homeView","sessions?setting=HomeVisit"],["invoiceView","patients/p/invoices"],["doctorView","patients/p/assessments"],["patientFormView","patients","POST"],["patientsView","patients/p"],["visitsView","sessions"]]){
+    assert.ok(allows(module,path,method));
+    assert.ok(!allows("dashboardView",path,method));
+    assert.ok(!allows(module,"patients/p/archive","POST"));
+  }
+  const html=path=>readFileSync(path+"index.html","utf8");
+  assert.doesNotMatch(html(""),/staff-login|super-admin|doctor\/login/);
+  for(const page of ["doctor/login/","staff-login/"]) assert.doesNotMatch(html(page),/super-admin|register/i);
+  assert.doesNotMatch(html("staff-login/"),/doctor/i);
+});
+
+test("runtime binding checks separate authentication from patient synchronization",async t=>{
+  const {call,env}=await fixture(t,false);
+  assert.equal((await (await call("auth/setup")).json()).open,true);
+  env.PASSWORD_PEPPER=env.SESSION_SECRET;
+  assert.equal((await call("auth/admin",owner)).status,503);
+  assert.equal((await (await call("auth/setup")).json()).open,false);
+  const {sheetReady}=await import("../functions/_shared/config.js");
+  const id="6e2effdb-33bd-4a4f-a6ec-64dfeace8061";
+  const bindings={PATIENT_SHEET_ID:random(),GOOGLE_SHEET_ID:random(),PATIENT_SHEET_CLINIC_ID:id,
+    GOOGLE_SERVICE_ACCOUNT_EMAIL:"sita-clinic-staging@sita-clinic-staging.iam.gserviceaccount.com",
+    GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:"-----BEGIN PRIVATE KEY-----\n"+Buffer.alloc(600).toString("base64")+"\n-----END PRIVATE KEY-----"};
+  assert.ok(sheetReady(bindings,id));
+  assert.ok(!sheetReady({...bindings,GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:"-----BEGIN PRIVATE KEY-----"},id));
+  assert.ok(!sheetReady({...bindings,PATIENT_SHEET_ID:bindings.GOOGLE_SHEET_ID},id));
+  assert.ok(!sheetReady({...bindings,GOOGLE_SERVICE_ACCOUNT_EMAIL:"wrong@example.test"},id));
+  assert.ok(!sheetReady(bindings,random()));
+});
+
+test("single-module and empty grants restrict every protected route through actual middleware",async t=>{
+  const {call,db,admin}=await fixture(t);
+  const created=await (await call("staff",provision,admin)).json();
+  const temp=getCookie(await call("auth/doctor",{username:created.username,password:created.temporaryPassword}));
+  const password=random();
+  assert.equal((await call("auth/change",{password,confirmPassword:password},temp)).status,200);
+  const cookie=getCookie(await call("auth/doctor",{username:created.username,password}));
+  const grants={
+    patientFormView:["POST patients","GET patients/id","PATCH patients/id"],
+    patientsView:["GET patients","GET patients/id","GET patients/id/sessions"],
+    doctorView:["GET patients","GET patients/id/assessments","POST patients/id/assessments","GET patients/id/treatment-plans","POST patients/id/treatment-plans"],
+    visitsView:["GET patients","GET sessions","GET sessions?setting=Inclinic","GET sessions?setting=HomeVisit","PATCH sessions/id","GET patients/id/sessions","POST patients/id/sessions"],
+    clinicView:["GET sessions?setting=Inclinic"],
+    homeView:["GET sessions?setting=HomeVisit"],
+    invoiceView:["GET patients","GET patients/id/invoices","POST patients/id/invoices"],
+    none:[]
   };
-  const addResponse = await addStaff(adminContext("/api/staff", { email: "new@example.com", fullName: "New Clinician", role: "doctor", mobile: "9876543210" }), dependencies);
-  assert.equal(addResponse.status, 201);
-  assert.equal(DB.staff.get("new@example.com").role, "doctor");
-  assert.equal(DB.memberships.has("new@example.com"), false, "registration must not grant clinic membership");
-  DB.sessions.set("new-session", { token_hash: "new-session", email: "new@example.com", expires_at: NOW + 500 });
-
-  const deleteResponse = await deactivateStaff(adminContext("/api/staff?email=new%40example.com"), dependencies);
-  assert.equal(deleteResponse.status, 200);
-  assert.equal(directory[0].status, "inactive");
-  assert.equal(DB.staff.get("new@example.com").active, 0);
-  assert.equal(DB.overrides.get("new@example.com").forced_inactive, 1);
-  assert.equal(DB.sessions.size, 0);
-  const staleSync = await syncStaffCache(envFor(DB), "new@example.com", userFor("doctor", "new@example.com"), NOW + 1);
-  assert.equal(staleSync.active, false);
-  assert.equal(DB.staff.get("new@example.com").active, 0);
-  assert.ok(DB.staffAudit.some((entry) => entry.action === "deactivation_requested"));
+  const matrix=new Set([...Object.values(grants).flat(),"POST staff","GET staff","GET dashboard","GET patient-sync","POST patient-sync","POST patients/id/archive","DELETE patients/id"]);
+  for(const [module,allowed] of Object.entries(grants)){
+    db.prepare("UPDATE staff_accounts SET modules=? WHERE username=?").run(JSON.stringify(module==="none"?[]:[module]),created.username);
+    for(const op of matrix){
+      const [method,path]=op.split(" ");
+      const r=await call(path,null,cookie,()=>Response.json({}),{method});
+      assert.equal(r.status,allowed.includes(op)?200:403,module+" "+op);
+    }
+  }
 });
 
-test("staff deactivation removes its D1 sessions and marks the cache inactive", async () => {
-  const DB = new FakeD1();
-  DB.staff.set(email, { email, full_name: "Clinic Staff", role: "staff", active: 1, created_at: "2026-01-01", updated_at: "2026-01-01", last_synced_at: NOW, sync_lease_until: 0 });
-  DB.sessions.set("some-session", { token_hash: "some-session", email, expires_at: NOW + 1000 });
-  await syncStaffCache(envFor(DB), email, null, NOW + 1);
-  assert.equal(DB.staff.get(email).active, 0);
-  assert.equal(DB.sessions.size, 0);
+test("invalid usernames, disabled identities and unknown users give the same sign-in error",async t=>{
+  const {call,admin}=await fixture(t);
+  await call("staff",{...provision,active:false},admin);
+  const messages=new Set();
+  for(const username of ["a","x".repeat(49),"user name","unknown",provision.username]){
+    const r=await call("auth/doctor",{username,password:random()});
+    assert.equal(r.status,401);
+    messages.add(await r.text());
+  }
+  assert.equal(messages.size,1);
 });

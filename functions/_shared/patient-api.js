@@ -1,3 +1,4 @@
+import { grants, permitted } from "./modules.js";
 const BODY_LIMIT = 32 * 1024;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -50,8 +51,19 @@ export async function resolveClinic(context) {
   `).bind(staff.email).all();
   const matches = rows?.results || rows || [];
   if (matches.length !== 1) throw new ApiError(403, "No unique active clinic membership is available for this account.");
-  if (matches[0].role !== staff.role) throw new ApiError(403, "Your clinic permissions must be synchronized before continuing.");
-  return { clinicId: matches[0].clinic_id, email: matches[0].email, role: matches[0].role };
+  if (matches[0].role !== (staff.primaryRole ?? staff.role) || staff.clinic_id && staff.clinic_id !== matches[0].clinic_id) throw new ApiError(403, "Your clinic permissions must be synchronized before continuing.");
+  const modules=grants(staff.role,staff.modules);
+  if (!permitted({role:staff.role,modules},new URL(context.request.url),context.request.method))
+    throw new ApiError(403,"Module access denied.");
+  if (staff.sessionKey) {
+    const live=await context.env.DB.prepare(`SELECT 1 FROM password_sessions s JOIN staff_accounts a
+      ON a.email=s.email AND s.version=a.version WHERE s.token_hash=? AND s.version=? AND s.expires_at>unixepoch()
+      AND a.temporary_until IS NULL`).bind(staff.sessionKey,staff.version).first();
+    if (!live) throw new ApiError(401,"Please sign in again.");
+  }
+  return { clinicId:matches[0].clinic_id,email:matches[0].email,role:staff.role,modules,
+    clinical:modules.includes("doctorView"), billing:modules.includes("invoiceView") };
+
 }
 
 export async function runPatientApi(context, handler) {
@@ -61,6 +73,7 @@ export async function runPatientApi(context, handler) {
     return await handler({ context, db: context.env.DB, membership, requestId });
   } catch (cause) {
     if (cause instanceof ApiError) return error(cause.message, cause.status, requestId);
+    if (/patient_mobile_in_use|patients.clinic_id, patients.phone_normalized/.test(String(cause?.message))) return error("An active patient already uses this mobile number.",409,requestId);
     // Never log request bodies, SQL errors, clinical data, or credentials.
     return error("Patient services are temporarily unavailable.", 503, requestId);
   }

@@ -13,6 +13,7 @@ export async function requirePatient(db, clinicId, patientId, { includeArchived 
 export function patientResponse(row, role, detail = false) {
   const patient = {
     patientId: row.patient_id,
+    patientCode: row.phone_normalized ? "SIT-" + row.phone_normalized : row.patient_id,
     name: row.name,
     phone: row.phone,
     age: row.age,

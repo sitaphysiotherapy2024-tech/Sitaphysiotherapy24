@@ -12,7 +12,6 @@
     }
   ],
   "vars": {
-    "GOOGLE_SHEET_ID": "1pYTfQ55t_1_EIbegjS389G7pwoQssJ1VnPSZ7ALfdpM",
-    "GOOGLE_APPS_SCRIPT_URL": "https://script.google.com/macros/s/AKfycbwXzyPcw7g4AF4Lj3Agsxw33Q3dhAfb3Lx1rTX67xkzs8Nla5wWLZgv-r-6ws0sqdeHCg/exec"
+    "GOOGLE_SHEET_ID": "1pYTfQ55t_1_EIbegjS389G7pwoQssJ1VnPSZ7ALfdpM"
   }
 }

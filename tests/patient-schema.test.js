@@ -51,6 +51,58 @@ function session(db, { sessionId = id(4), clinic = "clinic-a", patientId = id(1)
     .run(sessionId, clinic, patientId, planId, date, setting, attendance);
 }
 
+test("0007 through 0009 preserve populated business data and remove legacy authentication structures", t => {
+  const db = database();
+  t.after(() => db.close());
+  patient(db);
+  patient(db, {patientId: id(6)});
+  plan(db);
+  session(db, {planId: id(2)});
+  db.exec(`
+    UPDATE patients SET phone='0000000000', phone_normalized='0000000000';
+    INSERT INTO plan_treatments VALUES ('${id(2)}',0,'Example');
+    INSERT INTO session_treatments VALUES ('${id(4)}',0,'Example');
+    INSERT INTO patient_assessments (assessment_id,clinic_id,patient_id,assessment_text,recorded_by_email,created_at)
+      VALUES ('${id(5)}','clinic-a','${id(1)}','Example','doctor@example.test','2026-01-02');
+    INSERT INTO audit_events VALUES ('evt','clinic-a','admin@example.test','patient.created','patient','${id(1)}','req','2026-01-01');
+    INSERT INTO staff_sessions(token_hash,email,expires_at) VALUES ('expired','doctor@example.test',1),('current','admin@example.test',4102444800);
+    INSERT INTO otp_challenges(email,code_hash,expires_at,last_sent_at)
+      VALUES ('admin@example.test','fixture',4102444800,1);
+  `);
+  const names = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name!='staff_sessions'").all();
+  const snapshot = () => names.map(({name}) => db.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all());
+  const before = snapshot();
+  db.exec(sqlFor("0007_staff_portal.sql"));
+  assert.deepEqual(snapshot(), before);
+  assert.equal(db.prepare("SELECT count(*) n FROM staff_sessions").get().n, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM patient_exports").get().n, 0);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+  db.prepare("UPDATE patients SET phone=?,phone_normalized=? WHERE patient_id=?").run("0000000001","0000000001",id(1));
+  assert.equal(db.prepare("SELECT patient_id FROM patient_exports WHERE pending=1").get().patient_id,id(1));
+  assert.equal(db.prepare("SELECT patient_id FROM therapy_sessions").get().patient_id,id(1));
+  assert.throws(() => db.prepare("UPDATE patients SET phone_normalized=? WHERE patient_id=?").run("0000000001",id(6)), /patient_mobile_in_use/);
+  const data=()=>["clinic_staff","clinics","patients","audit_events","therapy_sessions","plan_treatments","session_treatments","patient_assessments","treatment_plans"].map(table=>db.prepare("SELECT * FROM "+table).all());
+  const baseline=data();
+  db.exec(sqlFor("0008_access_control.sql"));
+  db.exec(sqlFor("0009_retire_legacy_auth.sql"));
+  assert.deepEqual(data(),baseline);
+  assert.equal(db.prepare("SELECT count(*) n FROM staff_members").get().n,before[names.findIndex(x=>x.name==="staff_members")].length);
+  assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check,"ok");
+  assert.throws(()=>db.prepare("SELECT * FROM otp_challenges"),/no such table/);
+  assert.throws(()=>db.prepare("SELECT * FROM otp_request_limits"),/no such table/);
+  assert.throws(()=>db.prepare("SELECT * FROM otp_email_request_limits"),/no such table/);
+  assert.throws(()=>db.prepare("SELECT * FROM auth_request_limits"),/no such table/);
+  assert.throws(()=>db.prepare("SELECT * FROM staff_sessions"),/no such table/);
+  const activeTables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row=>row.name);
+  assert.equal(activeTables.some(name=>/otp|auth_request_limits|staff_sessions/i.test(name)),false);
+  const activeColumns=activeTables.flatMap(table=>db.prepare(`PRAGMA table_info("${table}")`).all().map(row=>row.name));
+  assert.equal(activeColumns.some(name=>/otp|one_time_code/i.test(name)),false);
+  const staffMemberColumns=db.prepare("PRAGMA table_info(staff_members)").all().map(row=>row.name);
+  assert.ok(!staffMemberColumns.includes("last_synced_at") && !staffMemberColumns.includes("sync_lease_until"));
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
 test("patient records migration creates expected tables and columns with working foreign keys", () => {
   const db = database();
   try {

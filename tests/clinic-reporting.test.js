@@ -1,3 +1,4 @@
+import { modules } from "../functions/_shared/modules.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { onRequestGet as dashboard } from "../functions/api/dashboard.js";
@@ -18,7 +19,7 @@ function requestContext(DB, role, path, { method = "GET", body, headers = {} } =
   return {
     request: new Request(`${base}${path}`, { method, headers: requestHeaders, body: body === undefined ? undefined : JSON.stringify(body) }),
     env: { DB },
-    data: { staff: { email: `${role}@example.test`, role } },
+    data: { staff: { email: `${role}@example.test`, role, modules } },
     params: { id: path.split("/")[3] },
   };
 }
@@ -56,10 +57,7 @@ test("dashboard aggregates patient, attendance and visit-charge totals without r
     assert.equal(admin.totals.chargesMinor, 16000);
     assert.equal(admin.totals.chargesReceived, undefined);
     assert.equal(adminResponse.headers.get("Cache-Control"), "no-store");
-    const staff = await (await dashboard(requestContext(DB, "staff", "/api/dashboard"))).json();
-    assert.equal(staff.totals.chargesMinor, null);
-    assert.equal(staff.recent.some((row) => Object.hasOwn(row, "clinicalNotes")), false);
-    assert.equal(staff.performance.every((row) => row.chargesMinor === null), true);
+    for (const role of ["staff","doctor"]) assert.equal((await dashboard(requestContext(DB, role, "/api/dashboard"))).status,403);
   } finally { DB.close(); }
 });
 
@@ -74,7 +72,7 @@ test("global session tracker is clinic-scoped, paginated, searchable, and limits
     await addSession(requestContext(DB, "doctor", `/api/patients/${patient.patientId}/sessions`, {
       method: "POST", body: { sessionDate: "2026-12-14", setting: "HomeVisit", attendance: "Completed", feeMinor: 10500, notes: "clinical note", treatments: ["Actual session work"] },
     }));
-    const response = await clinicSessions(requestContext(DB, "doctor", "/api/sessions?page=1&pageSize=1&setting=HomeVisit&search=Report"));
+    const response = await clinicSessions(requestContext(DB, "doctor", "/api/sessions?page=1&pageSize=1&clinical=1&setting=HomeVisit&search=Report"));
     const result = await response.json();
     assert.equal(result.total, 1);
     assert.equal(result.sessions.length, 1);

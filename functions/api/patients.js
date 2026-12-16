@@ -1,3 +1,5 @@
+import { mobileDigits } from "../_shared/mobile.js";
+import { syncPatient } from "../_shared/patient-export.js";
 import { ApiError, allRows, assertFields, auditStatement, cleanText, json, newId, pageParams, readJson, runPatientApi, validateDate, validateInt } from "../_shared/patient-api.js";
 
 const SEARCH_COLUMNS = `patient_id, name, phone, phone_normalized, age, gender, address, start_date, created_at, updated_at`;
@@ -5,6 +7,7 @@ const SEARCH_COLUMNS = `patient_id, name, phone, phone_normalized, age, gender, 
 function shapePatient(row, role, detail = false) {
   const value = {
     patientId: row.patient_id,
+    patientCode: row.phone_normalized ? "SIT-" + row.phone_normalized : row.patient_id,
     name: row.name,
     phone: row.phone,
     age: row.age,
@@ -18,23 +21,24 @@ function shapePatient(row, role, detail = false) {
   return value;
 }
 
-function normalizedPhone(phone) { return phone == null ? null : phone.replace(/\D/g, "") || null; }
 
 export async function patientInput(context, { requireName = false, role = "admin" } = {}) {
   const input = await readJson(context);
-  const allowed = role === "staff" ? ["name", "phone", "age", "gender", "startDate"] : ["name", "phone", "age", "gender", "address", "startDate"];
+  const allowed = role === "staff" && !requireName ? ["name", "phone", "age", "gender", "startDate"] : ["name", "phone", "age", "gender", "address", "startDate"];
   assertFields(input, allowed);
   const values = {};
-  if (Object.hasOwn(input, "name") || requireName) values.name = cleanText(input.name, "Name", 120, { required: requireName });
+  if (Object.hasOwn(input, "name") || requireName) values.name = cleanText(input.name, "Name", 120, { required: true });
   if (Object.hasOwn(input, "phone")) {
     values.phone = cleanText(input.phone, "Phone", 32);
     if (values.phone && !/^[+()\d\s.-]+$/.test(values.phone)) throw new ApiError(400, "Phone is invalid.");
-    values.phoneNormalized = normalizedPhone(values.phone);
+    values.phoneNormalized = mobileDigits(values.phone);
+    if (!/^\d{10}$/.test(values.phoneNormalized || "")) throw new ApiError(400,"Enter a 10-digit Indian mobile, optionally with +91.");
   }
   if (Object.hasOwn(input, "age")) values.age = validateInt(input.age, "Age", 0, 130, { nullable: true });
   if (Object.hasOwn(input, "gender")) values.gender = cleanText(input.gender, "Gender", 40);
   if (Object.hasOwn(input, "address")) values.address = cleanText(input.address, "Address", 500);
   if (Object.hasOwn(input, "startDate")) values.startDate = validateDate(input.startDate, "Start date");
+  if (requireName && !values.phoneNormalized) throw new ApiError(400,"Mobile number is required.");
   if (!Object.keys(values).length) throw new ApiError(400, "Provide at least one patient field.");
   return values;
 }
@@ -48,7 +52,7 @@ export async function onRequestGet(context) {
     if (rawSearch.length > 100) throw new ApiError(400, "Search text is too long.");
     if (setting && !["Inclinic", "HomeVisit"].includes(setting)) throw new ApiError(400, "Setting is invalid.");
     const search = rawSearch.replace(/[\\%_]/g, "\\$&");
-    const phoneSearch = rawSearch.replace(/\D/g, "");
+    const phoneSearch = mobileDigits(rawSearch) || rawSearch.replace(/\D/g, "");
     const clauses = ["clinic_id = ?", "archived_at IS NULL"];
     const binds = [membership.clinicId];
     if (search) {
@@ -63,21 +67,22 @@ export async function onRequestGet(context) {
     const where = clauses.join(" AND ");
     const countRow = await db.prepare(`SELECT COUNT(*) AS total FROM patients WHERE ${where}`)
       .bind(...binds).first();
-    const summaryFields = membership.role === "staff" ? "" : `,
+    const directory = membership.modules.includes("patientsView");
+    const summaryFields = !directory || !membership.billing ? "" : `,
       (SELECT COUNT(*) FROM therapy_sessions ts WHERE ts.clinic_id = patients.clinic_id AND ts.patient_id = patients.patient_id AND ts.archived_at IS NULL) AS total_sessions,
       (SELECT COUNT(*) FROM therapy_sessions ts WHERE ts.clinic_id = patients.clinic_id AND ts.patient_id = patients.patient_id AND ts.archived_at IS NULL AND ts.attendance = 'Completed') AS completed_sessions,
       (SELECT COUNT(*) FROM therapy_sessions ts WHERE ts.clinic_id = patients.clinic_id AND ts.patient_id = patients.patient_id AND ts.archived_at IS NULL AND ts.attendance = 'Absent') AS absent_sessions,
       (SELECT SUM(fee_minor) FROM therapy_sessions ts WHERE ts.clinic_id = patients.clinic_id AND ts.patient_id = patients.patient_id AND ts.archived_at IS NULL AND ts.attendance = 'Completed') AS charges_minor,
       (SELECT MAX(session_date) FROM therapy_sessions ts WHERE ts.clinic_id = patients.clinic_id AND ts.patient_id = patients.patient_id AND ts.archived_at IS NULL) AS last_session_date`;
-    const rows = allRows(await db.prepare(`SELECT ${SEARCH_COLUMNS},
+    const rows = allRows(await db.prepare(`SELECT ${directory ? (membership.role==="staff" ? SEARCH_COLUMNS.replace(", address","") : SEARCH_COLUMNS) : "patient_id, name, phone_normalized, start_date"},
       EXISTS (SELECT 1 FROM treatment_plans tp WHERE tp.clinic_id = patients.clinic_id AND tp.patient_id = patients.patient_id AND tp.setting = 'Inclinic' AND tp.status = 'active') AS has_inclinic_plan,
       EXISTS (SELECT 1 FROM treatment_plans tp WHERE tp.clinic_id = patients.clinic_id AND tp.patient_id = patients.patient_id AND tp.setting = 'HomeVisit' AND tp.status = 'active') AS has_homevisit_plan${summaryFields}
       FROM patients WHERE ${where} ORDER BY updated_at DESC, patient_id LIMIT ? OFFSET ?`)
       .bind(...binds, pageSize, offset).all());
     return json({ patients: rows.map((row) => ({
-      ...shapePatient(row, membership.role),
+      ...directory ? shapePatient(row,membership.role) : {patientId:row.patient_id,patientCode:"SIT-"+row.phone_normalized,name:row.name,startDate:row.start_date},
       activeSettings: [row.has_inclinic_plan ? "Inclinic" : null, row.has_homevisit_plan ? "HomeVisit" : null].filter(Boolean),
-      ...(membership.role === "staff" ? {} : {
+      ...(!summaryFields ? {} : {
         sessionSummary: {
           total: Number(row.total_sessions || 0),
           completed: Number(row.completed_sessions || 0),
@@ -92,7 +97,7 @@ export async function onRequestGet(context) {
 
 export async function onRequestPost(context) {
   return runPatientApi(context, async ({ db, membership, requestId }) => {
-    const input = await patientInput(context, { requireName: true });
+    const input = await patientInput(context, { requireName: true, role: membership.role });
     const idempotencyKey = context.request.headers.get("Idempotency-Key");
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey || "")) {
       throw new ApiError(400, "A UUID Idempotency-Key header is required.");
@@ -121,7 +126,7 @@ export async function onRequestPost(context) {
     const existing = await findExisting();
     if (existing) {
       if (!samePayload(existing)) throw new ApiError(409, "This Idempotency-Key was already used for a different request.");
-      return json({ patient: shapePatient(existing, membership.role, true), duplicate: true }, 200, requestId);
+      return json({ patient: shapePatient(existing, membership.role, true), sheetSync: await syncPatient(context.env,membership.clinicId,existing.patient_id), duplicate: true }, 200, requestId);
     }
 
     const statements = [
@@ -133,11 +138,11 @@ export async function onRequestPost(context) {
     try {
       await db.batch(statements);
       const row = await db.prepare(`SELECT ${SEARCH_COLUMNS} FROM patients WHERE clinic_id = ? AND patient_id = ?`).bind(membership.clinicId, patientId).first();
-      return json({ patient: shapePatient(row, membership.role, true), duplicate: false }, 201, requestId);
+      return json({ patient: shapePatient(row, membership.role, true), sheetSync: await syncPatient(context.env,membership.clinicId,row.patient_id), duplicate: false }, 201, requestId);
     } catch (cause) {
       const replay = await findExisting();
       if (replay) {
-        if (samePayload(replay)) return json({ patient: shapePatient(replay, membership.role, true), duplicate: true }, 200, requestId);
+        if (samePayload(replay)) return json({ patient: shapePatient(replay, membership.role, true), sheetSync: await syncPatient(context.env,membership.clinicId,replay.patient_id), duplicate: true }, 200, requestId);
         throw new ApiError(409, "This Idempotency-Key was already used for a different request.");
       }
       throw cause;

@@ -1,16 +1,14 @@
-import { hmac, jsonError, sessionCookie } from "../../_shared/auth.js";
+import { ApiError, assertFields, json, readJson } from "../../_shared/patient-api.js";
+import { sessionCookie } from "../../_shared/auth.js";
+import { sessionId } from "../../_shared/password.js";
 
 export async function onRequestPost(context) {
-  const cookie = context.request.headers.get("Cookie") || "";
-  const token = cookie.match(/(?:^|;\s*)sita_staff_session=([A-Za-z0-9_-]{40,100})(?:;|$)/)?.[1];
   try {
-    if (token && context.env.DB) {
-      await context.env.DB.prepare("DELETE FROM staff_sessions WHERE token_hash = ?").bind(await hmac(token, context.env.SESSION_SECRET)).run();
-    }
-    return Response.json({ ok: true }, {
-      headers: { "Set-Cookie": sessionCookie("", 0), "Cache-Control": "no-store" },
-    });
-  } catch {
-    return jsonError("Could not end the session. Please close the browser.", 503);
+    assertFields(await readJson(context),[]);
+    const key=await sessionId(context.request,context.env.SESSION_SECRET);
+    if (key) await context.env.DB.prepare("DELETE FROM password_sessions WHERE token_hash=?").bind(key).run();
+    return Response.json({ok:true},{headers:{"Set-Cookie":sessionCookie("",0),"Cache-Control":"no-store"}});
+  } catch (err) {
+    return err instanceof ApiError ? json({error:err.message},err.status) : json({error:"Sign-out failed. Please retry."},503);
   }
 }

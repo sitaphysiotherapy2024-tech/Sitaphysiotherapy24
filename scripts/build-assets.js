@@ -17,6 +17,11 @@ const assets = [
   "images/manual-therapy-types.png",
   "images/exercise-therapy-types.png",
   "images/other-therapy-types.png",
+  "super-admin/setup/index.html",
+  "super-admin/login/index.html",
+  "doctor/login/index.html",
+  "clinic/admin.js",
+  "clinic/mobile.js",
   "staff-login/index.html",
   "staff-login/login.js",
   "clinic/index.html",
@@ -26,7 +31,7 @@ const assets = [
 
 await rm(outputDir, { recursive: true, force: true });
 for (const asset of assets) {
-  const source = resolve(projectRoot, asset);
+  const source = resolve(projectRoot, asset==="clinic/mobile.js" ? "functions/_shared/mobile.js" : asset);
   const info = await lstat(source);
   if (!info.isFile() || info.isSymbolicLink()) throw new Error(`Expected a regular source asset: ${asset}`);
   const destination = join(outputDir, asset);

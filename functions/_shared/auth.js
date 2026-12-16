@@ -20,7 +20,7 @@ export function constantTimeEqual(left, right) {
 }
 
 export function sessionCookie(token, maxAge = 28800) {
-  return `sita_staff_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
+  return `__Host-sita_portal_v2=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
 }
 
 export function jsonError(message, status) {

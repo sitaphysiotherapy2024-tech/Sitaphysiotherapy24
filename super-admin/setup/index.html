@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#126b67">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Create Super Admin account | Sita Physiotherapy Clinic</title>
+  <link rel="icon" href="/images/logo.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="/staff-login/login.js" defer></script>
+</head>
+<body class="portal" data-entry="setup">
+  <main class="card access-card">
+    <div class="access-brand"><img class="mark" src="/images/logo.png" alt=""><div>Sita Physiotherapy Clinic<br><small>Rehabilitation Centre · Bettiah</small></div></div>
+    <h1 id="title">Create Super Admin account</h1>
+    <p class="fine" id="hint">Use the existing owner email and private 30-minute invitation. Choose a password of 15–128 characters.</p>
+    <form id="credentials" method="post">
+    <label for="fullName">Full name</label><input id="fullName" required maxlength="100" autocomplete="name">
+    <label for="email">Email address</label><input id="email" type="email" required maxlength="254" autocomplete="email">
+    <label for="mobile">Mobile number</label><input id="mobile" type="tel" required maxlength="32" autocomplete="tel">
+    <div id="identity"><label for="username">Username</label><input id="username" required autocomplete="username" minlength="3" maxlength="48" pattern="[A-Za-z0-9._\-]{3,48}" title="3–48 letters, numbers, dots, underscores or hyphens"></div>
+    <label id="passwordLabel" for="password">Password</label>
+    <div class="secret-field"><input id="password" type="password" required maxlength="256" autocomplete="new-password">
+      <button id="show" type="button" class="btn" aria-label="Show password" aria-pressed="false">Show</button></div>
+    <div id="repeat"><label for="confirmPassword">Confirm password</label>
+      <input id="confirmPassword" type="password" autocomplete="new-password" maxlength="256" required></div>
+    <label for="invitation">Private setup invitation</label>
+    <input id="invitation" type="password" required autocomplete="off" minlength="43" maxlength="43">
+    <button class="btn primary" id="submit" type="submit">Create account</button>
+    <p id="message" role="status" aria-live="polite"></p>
+    </form>
+    <a class="site-back" href="/">Back to the clinic website</a>
+  </main>
+</body>
+</html>

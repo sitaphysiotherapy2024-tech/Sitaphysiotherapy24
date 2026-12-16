@@ -1,7 +1,9 @@
 import { allRows, json, runPatientApi } from "../_shared/patient-api.js";
 
+import { assertRole } from "../_shared/patient-api.js";
 export async function onRequestGet(context) {
   return runPatientApi(context, async ({ db, membership, requestId }) => {
+    assertRole(membership, ["admin"]);
     const clinicId = membership.clinicId;
     const patientCount = await db.prepare("SELECT COUNT(*) AS total FROM patients WHERE clinic_id = ? AND archived_at IS NULL").bind(clinicId).first();
     const summary = await db.prepare(`SELECT

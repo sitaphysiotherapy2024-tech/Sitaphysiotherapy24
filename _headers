@@ -9,4 +9,9 @@
   Cache-Control: no-store
 
 /staff-login/*
-  Cache-Control: no-cache
+  Cache-Control: no-store
+
+/super-admin/*
+  Cache-Control: no-store
+/doctor/*
+  Cache-Control: no-store

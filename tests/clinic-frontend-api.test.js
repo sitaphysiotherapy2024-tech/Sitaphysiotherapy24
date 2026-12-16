@@ -74,11 +74,10 @@ test("frontend contract covers patient, assessment, plan, session, dashboard, ar
   assert.match(source, /attendance: "Cancelled"|"Cancelled"/);
 });
 
-test("legacy data is only read by the explicit admin export and is never changed or used as a fallback", () => {
-  const source = readFileSync("clinic/clinic.js", "utf8");
-  assert.equal((source.match(/sitaPhysioClinic\.v1/g) || []).length, 1);
-  assert.match(readFileSync("clinic/index.html", "utf8"), /Export legacy browser data \(migration only\)/);
-  assert.match(source, /localStorage\.getItem\("sitaPhysioClinic\.v1"\)/);
-  assert.doesNotMatch(source, /localStorage\.(?:setItem|removeItem)|sessionStorage/);
-  assert.match(source, /if \(state\.role !== "admin"\) return/);
+test("no patient browser storage or public staff login", () => {
+  assert.doesNotMatch(readFileSync("clinic/clinic.js","utf8"), /localStorage|sessionStorage|indexedDB/);
+  const home=readFileSync("index.html","utf8");
+  assert.doesNotMatch(home, /staff-login|super-admin|doctor\/login/);
+  assert.doesNotMatch(home, /enqEmail|Email \(optional\)/i);
+  assert.doesNotMatch(readFileSync("js/script.js","utf8"), /enqEmail|Email/);
 });

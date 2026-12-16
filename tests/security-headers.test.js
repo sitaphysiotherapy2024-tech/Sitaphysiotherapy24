@@ -23,7 +23,7 @@ test("static Pages headers use a restrictive self-only policy and protect frames
 });
 
 test("Pages Function middleware applies security headers and no-store to auth and protected responses", async () => {
-  for (const path of ["/api/auth/request", "/api/auth/verify", "/api/auth/logout", "/api/me"]) {
+  for (const path of ["/api/auth/doctor", "/api/auth/admin", "/api/auth/logout", "/api/me"]) {
     const request = new Request(`https://clinic.example${path}`, { method: "GET" });
     const response = await middleware({
       request,

@@ -16,17 +16,16 @@
           <p>Patient care &amp; visit records</p>
         </div>
       </div>
-      <div class="top-actions"><button class="btn light staff-exit" id="staffLogoutBtn" type="button">Sign out</button><button
-          class="btn light hidden" id="exportBtn" type="button">Export legacy browser data (migration only)</button></div>
+      <div class="top-actions"><button class="btn light staff-exit" id="staffLogoutBtn" type="button">Sign out</button></div>
     </header>
-    <main class="wrap">
-      <div class="notice">Patient and therapy records are loaded from the clinic's secure server. Existing browser records are left untouched. Administrators can export the old browser data for migration review.</div>
+    <main class="wrap" hidden>
+      <div class="notice" id="saveStatus" role="status">Patient records are stored in the clinic database.</div>
       <nav class="tabs"><button class="tab active" data-view="patientFormView">Add Patients</button><button class="tab"
           data-view="patientsView">Patients</button><button class="tab" data-view="doctorView">Doctor</button><button
           class="tab" data-view="visitsView">Attendance</button><button class="tab"
           data-view="clinicView">InClinic</button><button class="tab" data-view="homeView">HomeVisit</button><button
           class="tab" data-view="invoiceView">Invoice</button><button class="tab"
-          data-view="dashboardView">Dashboard</button><button class="tab hidden" data-view="adminView">Administrator</button>
+          data-view="dashboardView">Dashboard</button><button class="tab hidden" data-view="adminView">Super Admin</button>
       </nav>
       <section id="dashboardView" class="view">
         <div class="statrow" id="stats"></div>
@@ -85,17 +84,17 @@
         </div>
       </section>
       <section id="patientFormView" class="view active">
-        <form id="patientForm"><input type="hidden" id="editId">
-          <div class="grid">
+        <form autocomplete="off" id="patientForm"><input type="hidden" id="editId">
+          <div class="patient-entry">
             <div class="card">
               <h2>Patient details</h2>
               <div class="fields">
                 <div class="field"><label for="pPhone">Mobile number *</label><input id="pPhone" type="tel"
-                    inputmode="tel" autocomplete="tel" required placeholder="Enter mobile number first"></div>
+                    inputmode="tel" autocomplete="off" required placeholder="Enter mobile number first"></div>
                 <div class="field"><label for="pName">Patient name *</label><input id="pName" required
-                    autocomplete="name"></div>
-                <div class="field"><label for="pId">Patient ID (server generated)</label><input id="pId" readonly>
-                  <div class="fine">A unique ID is assigned securely when the patient is saved.</div>
+                    autocomplete="off"></div>
+                <div class="field"><label for="pId">Patient ID</label><input id="pId" readonly>
+                  <div class="fine">Enter the mobile number and name to preview the ID.</div>
                 </div>
                 <div class="field"><label for="pAge">Age</label><input id="pAge" type="number" min="0" max="130"></div>
                 <div class="field"><label for="pGender">Gender</label><select id="pGender">
@@ -107,11 +106,12 @@
                   </select></div>
                 <div class="field"><label for="pStart">Starting date</label><input id="pStart" type="date"></div>
                 <div class="field full"><label for="pAddress">Address</label><textarea id="pAddress"
-                    autocomplete="street-address"></textarea></div>
+                    autocomplete="off"></textarea></div>
               </div>
             </div>
-            <div class="buttons"><button class="btn primary" type="submit">Save patient</button><button class="btn"
+            <div class="buttons"><button class="btn primary" type="submit">Save Patient Details</button><button class="btn"
                 type="button" id="cancelPatient">Cancel</button></div>
+          </div>
         </form>
       </section>
       <section id="doctorView" class="view">
@@ -119,7 +119,7 @@
           <h2>Doctor · patient setting, treatment &amp; notes</h2>
           <p class="fine">Choose the patient’s visit setting, rate, prescribed treatments, and add clinical comments.
           </p>
-          <form id="doctorForm">
+          <form autocomplete="off" id="doctorForm">
             <div class="fields">
               <div class="field"><label for="doctorPatient">Patient *</label><select id="doctorPatient" required>
                   <option value="">Choose patient</option>
@@ -187,7 +187,7 @@
           <h2>Mark attendance</h2>
           <p class="fine">Select a registered patient and date, then mark Present or Absent. The setting and fee come
             from the Doctor screen.</p>
-          <form id="visitForm">
+          <form autocomplete="off" id="visitForm">
             <div class="fields">
               <div class="field"><label for="vPatient">Patient *</label><select id="vPatient" required>
                   <option value="">Choose patient</option>
@@ -277,9 +277,62 @@
           </div>
         </div>
       </section>
-      <section id="adminView" class="view">
+      <section id="adminView" class="view admin-tools">
         <div class="card">
-          <h2>Administrator · patient records</h2>
+          <h2>Dashboard overview</h2>
+          <p id="overview" role="status"></p>
+          <div class="buttons"><button class="btn" id="overviewBtn">Open dashboard</button><button class="btn" id="reloadStaff">Refresh user management</button></div>
+        </div>
+        <div class="card">
+          <h2 id="accountTitle">Add User</h2>
+          <form id="staffRegisterForm" autocomplete="off">
+            <div class="fields">
+              <div class="field"><label for="staffFullName">Full name</label><input id="staffFullName" required maxlength="100"></div>
+              <div class="field"><label for="staffEmail">Email address</label><input id="staffEmail" type="email" required maxlength="254"></div>
+              <div class="field"><label for="staffMobile">Mobile number</label><input id="staffMobile" type="tel" required maxlength="32"></div>
+              <div class="field"><label for="staffUsername">Username</label><input id="staffUsername" minlength="3" maxlength="48" pattern="[A-Za-z0-9._\-]{3,48}" placeholder="Automatic if empty"></div>
+              <div class="field"><label for="staffStatus">Account status</label><select id="staffStatus"><option value="active">Active</option><option value="disabled">Disabled</option></select></div>
+            </div>
+            <div class="buttons" id="generators"><button class="btn" type="button" id="suggest">Generate Username</button>
+              <button class="btn" type="button" id="generate">Generate Password</button></div>
+            <p class="fine" id="generationHint">A temporary password is generated securely on creation and displayed once. Disabled users get credentials only when enabled.</p>
+            <fieldset><legend>Role Management</legend>
+              <div class="field"><label for="staffRole">Role</label><select id="staffRole"><option value="staff">Staff</option><option value="doctor">Doctor</option></select></div>
+              <label id="dualOption" hidden><input type="checkbox" id="dual"> Also allow Staff login with the selected non-clinical modules</label>
+            </fieldset>
+            <fieldset><legend>Module Permissions</legend><div class="grant-list" id="permissions"></div></fieldset>
+            <div class="buttons"><button type="submit" id="saveAccess" class="btn primary">Create User</button><button type="reset" class="btn">Clear</button></div>
+          </form>
+          <p role="status" id="staffMessage"></p>
+          <dialog id="handoff" aria-labelledby="handoffTitle">
+            <h2 id="handoffTitle">Temporary sign-in details</h2>
+            <p>Share privately with the intended person. This password disappears when closed and expires in 24 hours.</p>
+            <pre id="credential"></pre>
+            <form method="dialog"><button class="btn primary">Close and clear</button></form>
+          </dialog>
+        </div>
+        <div class="card">
+          <h2>User Management</h2>
+          <h3>Password Reset</h3>
+          <p>Reset Password ends existing sessions. Enabling a disabled user also issues a new password. Every access edit requires a fresh login.</p>
+          <h3>Active Users</h3>
+          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Username</th><th>Credential</th><th>Actions</th></tr></thead><tbody id="staffRows"></tbody></table></div>
+<h3>Disabled Users</h3>
+          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Username</th><th>Credential</th><th>Actions</th></tr></thead><tbody id="disabledRows"></tbody></table></div>
+        </div>
+        <div class="card">
+          <h2>Patient Spreadsheet Synchronization</h2>
+          <p id="syncStatus" role="status"></p>
+          <div class="buttons"><button id="retrySync" class="btn">Retry due copies</button><button id="checkSync" class="btn">Refresh status</button></div>
+        </div>
+        <div class="card">
+          <h2>Audit History</h2>
+          <p class="fine">Latest 100 account and synchronization events · UTC</p>
+          <div class="table-wrap"><table><thead><tr><th>When</th><th>By</th><th>Account</th><th>Action</th><th>Details</th></tr></thead><tbody id="events"></tbody></table></div>
+        </div>
+
+        <div class="card">
+          <h2>Super Admin · patient records</h2>
           <p class="fine">Archive a patient to remove them from active lists. Clinical and attendance history is retained.</p>
           <div class="table-wrap">
             <table>
@@ -297,23 +350,6 @@
             </table>
           </div>
         </div>
-        <div class="card">
-          <h2>Manage staff access</h2>
-          <p>Registering a staff member does not grant patient-record access. Use the clinic access control below to grant membership explicitly. Role or status changes revoke existing sessions and require clinic access to be reviewed again.</p>
-          <p class="fine">Register a doctor or clinic staff member by email. Only active registered emails can open this workspace after email-code verification. Removing access deactivates the account.</p>
-          <form id="staffRegisterForm">
-            <div class="fields">
-              <div class="field"><label for="staffFullName">Staff name *</label><input id="staffFullName" required maxlength="100" autocomplete="name"></div>
-              <div class="field"><label for="staffEmail">Staff email *</label><input id="staffEmail" type="email" required maxlength="254" autocomplete="email"></div>
-                <div class="field"><label for="staffMobile">Mobile</label><input id="staffMobile" type="tel" maxlength="20" autocomplete="tel"></div>
-              <div class="field"><label for="staffRole">Role *</label><select id="staffRole" required><option value="doctor">Doctor</option><option value="staff">Clinic staff</option></select></div>
-            </div>
-            <div class="buttons"><button class="btn primary" type="submit">Register staff</button></div>
-            <p id="staffMessage" class="fine" role="status" aria-live="polite"></p>
-          </form>
-          <h3>Registered clinic users</h3>
-          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Added</th><th>Action</th></tr></thead><tbody id="staffRows"></tbody></table></div>
-        </div>
       </section>
       <section id="invoiceView" class="view">
         <div class="card no-print">
@@ -324,7 +360,8 @@
             <div class="field"><label for="clinicName">Clinic name on invoice</label><input id="clinicName"
                 value="Sita Physiotherapy Clinic"></div>
           </div>
-          <div class="buttons"><button class="btn primary" id="printInvoice" type="button">Print / Save as
+          <div class="field"><label for="invoiceHistory">Saved invoices</label><select id="invoiceHistory"><option value="">Current charges</option></select></div>
+          <div class="buttons"><button class="btn primary" id="issueInvoice" type="button">Save invoice</button><button class="btn" id="printInvoice" type="button">Print / Save as
               PDF</button><button class="btn" id="shareInvoice" type="button">Share visit statement</button></div>
         </div>
         <div class="card invoice-page" id="invoiceContent">

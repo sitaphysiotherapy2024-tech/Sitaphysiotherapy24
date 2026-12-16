@@ -13,16 +13,16 @@ export async function onRequestGet(context) {
     const binds = [membership.clinicId];
     if (setting) { clauses.push("s.setting = ?"); binds.push(setting); }
     if (searchRaw) {
-      clauses.push("(p.name LIKE ? ESCAPE '\\' COLLATE NOCASE OR s.patient_id = ?)");
-      binds.push(`%${search}%`, searchRaw);
+      clauses.push("(p.name LIKE ? ESCAPE '\\' COLLATE NOCASE OR s.patient_id = ? OR 'SIT-' || p.phone_normalized = ?)");
+      binds.push(`%${search}%`, searchRaw,searchRaw);
     }
     const where = clauses.join(" AND ");
     const count = await db.prepare(`SELECT COUNT(*) AS total FROM therapy_sessions s JOIN patients p ON p.clinic_id = s.clinic_id AND p.patient_id = s.patient_id WHERE ${where}`)
       .bind(...binds).first();
-    const canSeeClinical = membership.role !== "staff";
+    const canSeeClinical = membership.clinical && membership.modules.includes("visitsView") && url.searchParams.get("clinical")==="1";
     const fields = canSeeClinical
-      ? `s.session_id, s.patient_id, p.name AS patient_name, p.start_date, s.plan_id, s.session_date, s.setting, s.attendance, s.duration_minutes, s.fee_minor, s.pain_before, s.pain_after, s.patient_response, s.notes, s.recorded_by_email, s.created_at, s.updated_at`
-      : `s.session_id, s.patient_id, p.name AS patient_name, p.start_date, s.session_date, s.setting, s.attendance, s.updated_at`;
+      ? `s.session_id, s.patient_id, p.name AS patient_name, p.phone_normalized, p.start_date, s.plan_id, s.session_date, s.setting, s.attendance, s.duration_minutes, s.fee_minor, s.pain_before, s.pain_after, s.patient_response, s.notes, s.recorded_by_email, s.created_at, s.updated_at`
+      : `s.session_id, s.patient_id, p.name AS patient_name, p.phone_normalized, p.start_date, s.session_date, s.setting, s.attendance, s.updated_at`;
     const rows = allRows(await db.prepare(`SELECT ${fields} FROM therapy_sessions s
       JOIN patients p ON p.clinic_id = s.clinic_id AND p.patient_id = s.patient_id WHERE ${where}
       ORDER BY s.session_date DESC, s.created_at DESC, s.session_id DESC LIMIT ? OFFSET ?`)
@@ -42,6 +42,7 @@ export async function onRequestGet(context) {
       sessions: rows.map((row) => ({
         sessionId: row.session_id,
         patientId: row.patient_id,
+        patientCode: row.phone_normalized ? "SIT-" + row.phone_normalized : row.patient_id,
         patientName: row.patient_name,
         patientStartDate: row.start_date,
         sessionDate: row.session_date,
