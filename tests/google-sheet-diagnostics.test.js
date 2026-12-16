@@ -132,6 +132,26 @@ test("Sheets permission denial and missing worksheet receive distinct safe diagn
   }
 });
 
+test("Sheets diagnostics prefer specific allowlisted reasons and discard untrusted fields", async (t) => {
+  const env = environment(await makePem());
+  const logs = captureLogs(t);
+  for (const [fields, expected] of [
+    [{ details: [null, { reason: "SERVICE_DISABLED" }], status: "PERMISSION_DENIED" }, "SERVICE_DISABLED"],
+    [{ details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }] }, "ACCESS_TOKEN_SCOPE_INSUFFICIENT"],
+    [{ errors: [{ reason: "accessNotConfigured" }] }, "accessNotConfigured"],
+    [{ details: {}, status: "PERMISSION_DENIED" }, "PERMISSION_DENIED"],
+    [{ details: [{ reason: "UNKNOWN_PRIVATE_VALUE" }], status: "private" }, undefined],
+  ]) {
+    mockGoogleFetch(t, { sheetStatus: 403, sheetBody: { error: { message: "private", ...fields } } });
+    const { listSheetUsers } = await freshGoogleSheetModule();
+    await assert.rejects(listSheetUsers(env, { requestId: "test-request" }), /Sheets read failed/);
+    assert.deepEqual(JSON.parse(logs.pop()), {
+      event: "clinic_auth_diagnostic", category: "GOOGLE_SHEET_ACCESS_DENIED",
+      requestId: "test-request", status: 403, ...(expected ? { googleReason: expected } : {}),
+    });
+  }
+});
+
 test("Users worksheet header and row structure are validated without logging row values", async (t) => {
   const pem = await makePem();
   mockGoogleFetch(t, { sheetBody: { values: [["wrong-header", "private-row-sentinel"]] } });

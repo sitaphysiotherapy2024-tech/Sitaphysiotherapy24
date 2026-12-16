@@ -130,7 +130,11 @@ async function sheetRequest(env, range, options = {}, action = "", context = {})
   const data = await result.json().catch(() => null);
   if (!result.ok) {
     const category = result.status === 403 ? "GOOGLE_SHEET_ACCESS_DENIED" : result.status === 404 ? "GOOGLE_SHEET_NOT_FOUND" : "GOOGLE_SHEET_READ_FAILED";
-    logAuthDiagnostic(category, requestId, result.status);
+    const error = data?.error;
+    // Prefer specific ErrorInfo reasons over legacy errors and generic status.
+    const reasons = [error?.details, error?.errors]
+      .flatMap((entries) => Array.isArray(entries) ? entries.map((entry) => entry?.reason) : []);
+    logAuthDiagnostic(category, requestId, result.status, [...reasons, error?.status]);
     throw new Error("Google Sheets read failed");
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) {
